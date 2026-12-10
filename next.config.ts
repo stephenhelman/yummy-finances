@@ -8,6 +8,10 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/preflight": ["./prisma/migrations/**/*"],
   },
+  // Stops `next dev` writing "follow the CLI's upgrade instructions" into AGENTS.md. Upgrades are decided by a person.
+  experimental: {
+    agentUpgrade: false,
+  },
 };
 
 export default nextConfig;
