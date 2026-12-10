@@ -270,9 +270,25 @@ The template seed and the mapping are part of this one call on purpose: if the c
 
 **Until it has run, nothing reads categories.** Transaction categories are marked "pending" until the release has completed: the marker is what `classificationReady` / `requireClassification` check, and a test fails if new code reads transactions without using them.
 
-Rehearse it any time on dev with `npm run rehearse:release`, and rehearse the category part with `npm run rehearse:category-release`: it rewinds dev to production's state right after `db:deploy` (no template, old categories live), adds a locked month, runs the whole release twice inside a transaction that is always rolled back, and checks idempotence, that every MANUAL pick stayed MANUAL, and that the locked month's rows are untouched.
+Rehearse it any time on dev with `npm run rehearse:release`. (The separate category rehearsal was one-time, for the Oct 31 template release; it is in `scripts/archive/` and is expected to fail on current data.)
 
 If it fails: a message starting with `Category` or `Rule` names the problem (for example a rule that refers to a category that does not exist); anything else is "rules release failed" and the details are in the Vercel function log. A `409 already_running` means another call is in progress (a crashed call frees itself after 15 minutes).
+
+---
+
+## First users and memberships (once, after the tenant migration is deployed)
+
+This creates the two users, makes them members of the shop (the owner as OWNER, the platform admin as ADMIN) and records the owner as the owner of the shop's connected banks. Both addresses must already be in `ADMIN_USER_EMAILS`.
+
+```bash
+read -rs CRON_SECRET            # paste the production CRON_SECRET
+curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" -H "Content-Type: application/json" \
+  -d '{"platformAdminEmail":"<your address>","ownerEmail":"<the owner's address>"}' \
+  https://<project>.vercel.app/api/admin/bootstrap-tenants | jq
+unset CRON_SECRET
+```
+
+The response is counts only. Running it again is safe and reports everything as `unchanged`. A `wouldChange` count means something already differs (a role, the platform admin flag, or a bank's owner) and was left alone; add `"force":true` only if you mean to overwrite it. On dev: `npm run tenants:bootstrap -- --target dev`.
 
 ---
 

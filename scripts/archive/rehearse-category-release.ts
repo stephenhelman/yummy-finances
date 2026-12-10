@@ -1,12 +1,14 @@
+// ARCHIVED: a one-time rehearsal for the Oct 31 template release. It is EXPECTED TO FAIL on current data, because its checks
+// describe the database as it was before that release. It is not part of any test or CI run; do not fix it to make it pass.
 // Rehearses the category release (template seed + mapping + rules + apply) against the configured (dev) database inside a
 // transaction that is ALWAYS rolled back. It first rewinds dev to what PRODUCTION looks like right after `db:deploy` and before
 // the release (no template, legacy categories live), adds a locked month, then runs the release twice. Refuses unless DIRECT_URL
-// is the allowlisted dev endpoint. Usage: npm run rehearse:category-release
+// is the allowlisted dev endpoint. Usage: npx tsx scripts/archive/rehearse-category-release.ts
 import "dotenv/config";
-import { checkGuard } from "../src/lib/predeploy-guard";
-import { db } from "../src/lib/db";
-import { prismaReleaseDeps, runRulesRelease } from "../src/lib/rules/release";
-import { scriptTenant } from "./lib/tenant-arg";
+import { checkGuard } from "../../src/lib/predeploy-guard";
+import { db } from "../../src/lib/db";
+import { prismaReleaseDeps, runRulesRelease } from "../../src/lib/rules/release";
+import { scriptTenant } from "../lib/tenant-arg";
 
 const ROLLBACK = "rehearsal-rollback";
 const must = (cond: unknown, msg: string) => { if (!cond) throw new Error(`CHECK FAILED: ${msg}`); console.log(`ok  ${msg}`); };
