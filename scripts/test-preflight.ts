@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { CLI_ONLY_VARS, REQUIRED_VARS, checkEnvVars, isDeployed, scrub, tenantsCheck, tokenKeyCheck, type TokenProbe } from "../src/lib/preflight-env";
 import { PlaidItemUnusableError, unlockItemToken } from "../src/lib/plaid-item";
 import { encrypt } from "../src/lib/crypto";
+import { assertPreviewHasDatabase } from "../src/lib/preview-guard";
 
 const key = () => randomBytes(32).toString("base64");
 const full = (o: Record<string, string | undefined> = {}) => ({
@@ -22,6 +23,13 @@ const by = (cs: ReturnType<typeof checkEnvVars>, name: string) => cs.find((c) =>
   assert.ok(out.includes("[redacted]"));
   assert.equal(scrub("nothing secret", env), "nothing secret");
   assert.equal(scrub("tiny abc", { AUTH_SECRET: "abc" }), "tiny abc", "very short values are not blindly replaced");
+}
+
+// ---- a Preview build without a database stops; every other build is left alone
+{
+  for (const url of [undefined, "", "  "]) assert.throws(() => assertPreviewHasDatabase({ VERCEL_ENV: "preview", DATABASE_URL: url }), /Preview build stopped: DATABASE_URL is not set/);
+  assert.doesNotThrow(() => assertPreviewHasDatabase({ VERCEL_ENV: "preview", DATABASE_URL: "postgresql://x" }));
+  for (const VERCEL_ENV of [undefined, "production", "development"]) assert.doesNotThrow(() => assertPreviewHasDatabase({ VERCEL_ENV }));
 }
 
 // ---- tenants: one or many pass; none, or an unknown selection, fail

@@ -1,4 +1,7 @@
 import type { NextConfig } from "next";
+import { assertPreviewHasDatabase } from "./src/lib/preview-guard";
+
+assertPreviewHasDatabase(process.env);
 
 // cacheComponents / partialPrefetching are intentionally off: every page here is
 // authenticated and dynamic, so there is nothing worth caching or prerendering.

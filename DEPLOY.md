@@ -67,7 +67,9 @@ The preflight proves the registration: it asks Plaid for a link token with the U
 
 **Do not set on Vercel:** `DIRECT_URL`, `OWNER_EMAIL`, `BUSINESS_NAME`, `CC_EMAIL` (migration/seed inputs that stay on your machine), `DEV_AUTH_BYPASS`.
 
-**Preview deployments:** the simplest safe choice is to set no variables for Preview. Previews then build but cannot do anything. If you want working previews, point them at the dev branch and Plaid **sandbox** (sandbox secret, a separate `ENCRYPTION_KEY`). Never give Preview the production database or production Plaid secret.
+**Preview deployments get no database URL and are expected to fail closed.** A pushed branch must not reach real data, so set **no** variables for Preview. The build stops with `Preview build stopped: DATABASE_URL is not set` (`src/lib/preview-guard.ts`); a failed Preview deployment is the normal result.
+
+These are **Production only**: `DATABASE_URL` (and any other database URL), `ENCRYPTION_KEY`, `ENCRYPTION_KEY_PREVIOUS`, `PLAID_CLIENT_ID`, `PLAID_SECRET`, `ALLOW_PLAID_PRODUCTION` and `CRON_SECRET`. Vercel can scope a variable to several environments at once, and a Neon integration can add database URLs to Preview on its own, so check after any change: `vercel env ls preview` (or Settings → Environment Variables, filtered to Preview) should list nothing.
 
 Project settings: Node.js version **22.x** (also enforced by `engines` in `package.json`).
 
