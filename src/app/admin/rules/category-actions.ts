@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { requireMember } from "@/lib/auth";
 import { requestTenant } from "@/lib/request-tenant";
 import { db } from "@/lib/db";
 import type { CategoryTreatment } from "@/lib/report/template";
@@ -22,8 +22,8 @@ const TREATMENTS = new Set<string>(["PNL_EXPENSE", "PNL_INCOME", "NON_PL", "PERS
 /** Runs one change, optionally re-applies the rules to non-manual rows in open months, and returns to the page with a message. */
 async function run(formData: FormData, change: (ctx: { businessId: string; actor: string }) => Promise<Result<object>>, done: string, reapply: boolean): Promise<never> {
   const back = safeReturnTo(formData.get("returnTo"), BACK);
-  const { actor } = await requireAdmin();
   const business = await requestTenant();
+  const { actor } = await requireMember(business, "ADMIN");
   const res = await change({ businessId: business.id, actor });
   if (!res.ok) redirect(withMessage(back, "error", res.error));
   let note = "";

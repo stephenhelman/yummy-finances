@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { requireMember } from "@/lib/auth";
 import { requestTenant } from "@/lib/request-tenant";
 import type { Tenant } from "@/lib/tenant";
 import { claimLock, releaseLock } from "@/lib/job-lock";
@@ -13,7 +13,7 @@ import { prismaCloseDeps, prismaFileDeps } from "@/lib/report/close-store";
 import { fileMonths, monthRange } from "@/lib/report/file-months";
 import { buildLiveReport } from "@/lib/report/load";
 
-// Lock & send, Re-send and Send test report. Each re-checks admin, readiness and eligibility itself (a form post can be replayed
+// Lock & send, Re-send and Send test report. Each re-checks membership (ADMIN or higher), readiness and eligibility itself (a form post can be replayed
 // without the page), takes a per-month lock so a double tap can't send twice, and ends with a redirect and a one-line message.
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -24,10 +24,10 @@ const month = (f: FormData) => {
 };
 
 async function run(formData: FormData, name: string, fn: (ctx: { deps: ReturnType<typeof prismaCloseDeps>; m: string; business: Tenant }) => Promise<CloseResult>, done: string, back?: (m: string) => string): Promise<never> {
+  const business = await requestTenant();
+  const { actor } = await requireMember(business, "ADMIN");
   const m = month(formData);
   const target = back ? back(m) : `/admin/reports/${m}`;
-  const { actor } = await requireAdmin();
-  const business = await requestTenant();
   if (!(await classificationIsReady(business.id))) redirect(withMessage(target, "error", "Transactions haven't been categorized yet."));
   if (!(await claimLock(business.id, `${name}:${m}`, "10 minutes"))) redirect(withMessage(target, "error", "That is already running. Give it a minute."));
   let result: CloseResult;
@@ -68,13 +68,13 @@ export async function sendTestAction(formData: FormData): Promise<void> {
  * email. All months are checked before any is locked (see src/lib/report/file-months.ts); the form must acknowledge warnings per month.
  */
 export async function fileMonthsAction(formData: FormData): Promise<void> {
+  const business = await requestTenant();
+  const { actor } = await requireMember(business, "ADMIN");
   const from = String(formData.get("from") ?? ""), to = String(formData.get("to") ?? "");
   const back = `/admin/reports/file-past?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
   const months = monthRange(from, to);
   if (typeof months === "string") redirect(withMessage("/admin/reports/file-past", "error", months));
 
-  const { actor } = await requireAdmin();
-  const business = await requestTenant();
   if (!(await classificationIsReady(business.id))) redirect(withMessage(back, "error", "Transactions haven't been categorized yet."));
   if (!(await claimLock(business.id, "file-past-months", "15 minutes"))) redirect(withMessage(back, "error", "Filing is already running. Give it a minute, then check the Reports list."));
 

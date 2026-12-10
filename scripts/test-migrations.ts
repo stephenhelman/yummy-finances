@@ -81,7 +81,7 @@ async function main() {
   await rejects(db.exec(`UPDATE "MonthSnapshot" SET "inputsHash"='zzz' WHERE id='s1'`), /immutable/, "inputsHash");
   await rejects(db.exec(`UPDATE "MonthSnapshot" SET status='DRAFT' WHERE id='s1'`), /immutable/, "unlock");
   await rejects(db.exec(`UPDATE "MonthSnapshot" SET month='2026-09' WHERE id='s1'`), /immutable/, "month");
-  await rejects(db.exec(`UPDATE "MonthSnapshot" SET "lockedAt"=now() WHERE id='s1'`), /immutable/, "lockedAt");
+  await rejects(db.exec(`UPDATE "MonthSnapshot" SET "lockedAt"=now() + interval '1 day' WHERE id='s1'`), /immutable/, "lockedAt"); // now() alone can equal the stored millisecond
   await rejects(db.exec(`DELETE FROM "MonthSnapshot" WHERE id='s1'`), /cannot be deleted/, "delete");
   await rejects(db.exec(`TRUNCATE "MonthSnapshot"`), /cannot be truncated/, "truncate");
 

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ClassifyForm } from "@/components/review/classify-form";
 import { CurrentClassification, LockedNote, Notice, PendingNotice, TxnDetails } from "@/components/review/txn-card";
-import { requireAdmin } from "@/lib/auth";
+import { requireMember } from "@/lib/auth";
 import { requestTenant } from "@/lib/request-tenant";
 import { currentMonth } from "@/lib/dates";
 import { db } from "@/lib/db";
@@ -20,7 +20,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 export default async function TransactionsPage({ searchParams }: { searchParams: Params }) {
-  await requireAdmin();
+  await requireMember(await requestTenant(), "VIEWER");
   const business = await requestTenant();
   const sp = await searchParams;
 

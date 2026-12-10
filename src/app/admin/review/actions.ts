@@ -2,19 +2,19 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { requireMember } from "@/lib/auth";
 import { requestTenant } from "@/lib/request-tenant";
 import { db } from "@/lib/db";
 import { classificationIsReady, safeReturnTo, withMessage } from "@/lib/review/gate";
 import { prismaClassifyStore } from "@/lib/review/prisma-store";
 import { classifyManually, undoLast } from "@/lib/review/service";
 
-// Both actions re-check admin and classification readiness themselves (a form post can be replayed without the page).
+// Both actions re-check membership (ADMIN or higher) and classification readiness themselves (a form post can be replayed without the page).
 // They finish with a redirect so the page re-renders with the next card and a one-line message.
 
 async function context() {
-  const { actor } = await requireAdmin();
   const business = await requestTenant();
+  const { actor } = await requireMember(business, "ADMIN");
   return { store: prismaClassifyStore(db, business.id, actor), ready: await classificationIsReady(business.id) };
 }
 

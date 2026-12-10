@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PendingNotice } from "@/components/review/txn-card";
-import { requireAdmin } from "@/lib/auth";
+import { requireMember } from "@/lib/auth";
 import { requestTenant } from "@/lib/request-tenant";
 import { monthLabel } from "@/lib/format";
 import { formatCents } from "@/lib/money";
@@ -14,7 +14,7 @@ import { lockAndSendAction } from "../../close-actions";
 export const metadata: Metadata = { title: "Lock and send" };
 
 export default async function LockPage({ params }: { params: Promise<{ month: string }> }) {
-  await requireAdmin();
+  await requireMember(await requestTenant(), "ADMIN");
   const { month } = await params;
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) notFound();
   const business = await requestTenant();

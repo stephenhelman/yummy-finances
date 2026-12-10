@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ClassifyForm } from "@/components/review/classify-form";
 import { LockedNote, Notice, PendingNotice, TxnDetails } from "@/components/review/txn-card";
-import { requireAdmin } from "@/lib/auth";
+import { requireMember } from "@/lib/auth";
 import { requestTenant } from "@/lib/request-tenant";
 import { currentMonth } from "@/lib/dates";
 import { db } from "@/lib/db";
@@ -21,7 +21,7 @@ type Params = Promise<Record<string, string | string[] | undefined>>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 export default async function ReviewPage({ searchParams }: { searchParams: Params }) {
-  const { actor } = await requireAdmin();
+  const { actor } = await requireMember(await requestTenant(), "VIEWER");
   const business = await requestTenant();
   const sp = await searchParams;
 

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { requireMember } from "@/lib/auth";
 import { requestTenant } from "@/lib/request-tenant";
 import { db } from "@/lib/db";
 import { classificationIsReady, safeReturnTo, withMessage } from "@/lib/review/gate";
@@ -12,8 +12,8 @@ import type { RecipientLabel } from "@/lib/rules/zelle";
 
 async function run(formData: FormData, fn: (store: ReturnType<typeof prismaClassifyStore>) => Promise<RuleOutcome>, done: string): Promise<never> {
   const back = safeReturnTo(formData.get("returnTo"), "/admin/rules");
-  const { actor } = await requireAdmin();
   const business = await requestTenant();
+  const { actor } = await requireMember(business, "ADMIN");
   if (!(await classificationIsReady(business.id))) redirect(withMessage(back, "error", "Transactions haven't been categorized yet."));
   const res = await fn(prismaClassifyStore(db, business.id, actor));
   revalidatePath("/admin", "layout");
@@ -42,6 +42,7 @@ export async function setRuleActiveAction(formData: FormData): Promise<void> {
 const LABELS = new Set<RecipientLabel>(["STAFF", "FAMILY", "VENDOR", "OTHER"]);
 
 export async function labelRecipientAction(formData: FormData): Promise<void> {
+  await requireMember(await requestTenant(), "ADMIN");
   const label = text(formData, "label") as RecipientLabel;
   if (!LABELS.has(label)) redirect(withMessage(safeReturnTo(formData.get("returnTo"), "/admin/rules?tab=people"), "error", "Unknown label."));
   await run(formData, (s) => labelRecipient(s, { name: text(formData, "name"), label, vendorCategoryId: text(formData, "category") || undefined }), "Labeled.");

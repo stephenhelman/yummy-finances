@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { requireAdmin } from "@/lib/auth";
+import { requireMember } from "@/lib/auth";
 import { requestTenant } from "@/lib/request-tenant";
 import { db } from "@/lib/db";
 import { formatDateTime } from "@/lib/format";
@@ -21,7 +21,7 @@ const STATUS: Record<string, { label: string; tone: "ok" | "warn" | "bad"; help:
 };
 
 export default async function ConnectionsPage() {
-  await requireAdmin();
+  await requireMember(await requestTenant(), "VIEWER");
   const business = await requestTenant();
 
   let env: string;

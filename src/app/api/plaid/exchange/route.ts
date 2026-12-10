@@ -1,18 +1,19 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/auth";
+import { requireMemberApi } from "@/lib/auth";
 import { requestTenant } from "@/lib/request-tenant";
 import { PlaidConnectInProgressError, PlaidInstitutionAlreadyConnectedError, connectItem, plaidErrorSummary } from "@/lib/plaid";
 import { isSameOrigin } from "@/lib/request";
 
 export async function POST(request: Request) {
-  await requireAdmin();
+  const business = await requestTenant();
+  const member = await requireMemberApi(business, "ADMIN");
+  if (member instanceof Response) return member;
   if (!isSameOrigin(request)) return NextResponse.json({ error: "bad_origin" }, { status: 403 });
   const body = (await request.json().catch(() => null)) as { public_token?: unknown; institution_id?: unknown } | null;
   if (typeof body?.public_token !== "string" || !body.public_token) {
     return NextResponse.json({ error: "missing_public_token" }, { status: 400 });
   }
   try {
-    const business = await requestTenant();
     const item = await connectItem({ businessId: business.id, publicToken: body.public_token,
       hintInstitutionId: typeof body.institution_id === "string" ? body.institution_id : null,
     });

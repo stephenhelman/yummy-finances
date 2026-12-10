@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/auth";
+import { requireMemberApi } from "@/lib/auth";
 import { requestTenant } from "@/lib/request-tenant";
 import { checkItemHealth, plaidErrorSummary, getPlaid } from "@/lib/plaid";
 import { db } from "@/lib/db";
@@ -7,12 +7,13 @@ import { PlaidItemUnusableError } from "@/lib/plaid-item";
 import { isSameOrigin, itemIdFrom } from "@/lib/request";
 
 export async function POST(request: Request) {
-  await requireAdmin();
+  const business = await requestTenant();
+  const member = await requireMemberApi(business, "ADMIN");
+  if (member instanceof Response) return member;
   if (!isSameOrigin(request)) return NextResponse.json({ error: "bad_origin" }, { status: 403 });
   const itemId = await itemIdFrom(request);
   if (!itemId) return NextResponse.json({ error: "missing_item_id" }, { status: 400 });
   try {
-    const business = await requestTenant();
     const { env } = getPlaid();
     const item = await db.plaidItem.findFirst({ where: { id: itemId, businessId: business.id, environment: env } });
     if (!item) return NextResponse.json({ error: "not_connected" }, { status: 404 });

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { requireMember } from "@/lib/auth";
 import { requestTenant } from "@/lib/request-tenant";
 import { db } from "@/lib/db";
 import { safeReturnTo, withMessage } from "@/lib/review/gate";
@@ -10,8 +10,8 @@ import { safeReturnTo, withMessage } from "@/lib/review/gate";
 /** How sales tax is shown. Only affects reports that aren't locked: locked snapshots are never rewritten. */
 export async function setSalesTaxInRevenueAction(formData: FormData): Promise<void> {
   const back = safeReturnTo(formData.get("returnTo"), "/admin/reports");
-  const { actor } = await requireAdmin();
   const business = await requestTenant();
+  const { actor } = await requireMember(business, "ADMIN");
   const value = formData.get("value") === "1";
   if (business.salesTaxInRevenue !== value) {
     await db.business.update({ where: { id: business.id }, data: { salesTaxInRevenue: value } });

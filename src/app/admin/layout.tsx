@@ -1,5 +1,5 @@
 import { AdminNav } from "@/components/admin-nav";
-import { requireAdmin } from "@/lib/auth";
+import { requireMember } from "@/lib/auth";
 import { requestTenant } from "@/lib/request-tenant";
 import { currentMonth } from "@/lib/dates";
 import { db } from "@/lib/db";
@@ -9,7 +9,7 @@ import { reviewBadgeCount } from "@/lib/review/queries";
 import { queueSince } from "@/lib/review/view";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
-  await requireAdmin();
+  await requireMember(await requestTenant(), "VIEWER");
   const business = await requestTenant();
   // The badge is a convenience: a failure here must never take the page down.
   const reviewCount = await (async () => {

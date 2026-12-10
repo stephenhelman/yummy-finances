@@ -40,7 +40,7 @@ Vercel → Project → Settings → Environment Variables → **Production**.
 | `ENCRYPTION_KEY_PREVIOUS` | **Leave unset.** Set only for the duration of a [key rotation](#key-rotation): the OLD key, so existing tokens stay readable until they are re-encrypted. `preflight` warns while it is set. |
 | `AUTH_SECRET` | `openssl rand -base64 48` (32+ characters) |
 | `CRON_SECRET` | `openssl rand -base64 32` (16+ characters). Also guards `/api/preflight`. |
-| `ADMIN_USER_EMAILS` | Comma-separated allowlist (you and the owner) |
+| `ADMIN_USER_EMAILS` | Comma-separated addresses (you and the owner). Used to bootstrap the first users and, until they exist, to decide who may sign in |
 | `APP_URL` | The public **https** URL, no trailing slash, e.g. `https://yummy-finances.vercel.app` (the project's `*.vercel.app` address; use the **production** domain, not a per-deployment preview URL). Sign-in links are built from it. |
 | `PLAID_CLIENT_ID` | Plaid Dashboard → Developers → Keys |
 | `PLAID_SECRET` | The **production** secret |
@@ -287,6 +287,8 @@ curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" -H "Content-Type: applic
   https://<project>.vercel.app/api/admin/bootstrap-tenants | jq
 unset CRON_SECRET
 ```
+
+**Who can sign in.** Once both users exist, access comes from memberships only: removing an address from `ADMIN_USER_EMAILS` no longer removes anyone's access (delete the membership instead). Roles: OWNER and ADMIN can do everything, VIEWER can only read. The passcode signs in as the platform admin's user. Until both users exist, an address in the list still gets in as before, and each use is written to the audit log as `auth.fallback_used`; after this step no new rows should appear.
 
 The response is counts only. Running it again is safe and reports everything as `unchanged`. A `wouldChange` count means something already differs (a role, the platform admin flag, or a bank's owner) and was left alone; add `"force":true` only if you mean to overwrite it. On dev: `npm run tenants:bootstrap -- --target dev`.
 
