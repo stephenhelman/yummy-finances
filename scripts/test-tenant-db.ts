@@ -1,0 +1,289 @@
+// The tenant client (src/lib/tenant-db.ts) and the user client (src/lib/user-db.ts), against a throwaway database built from
+// the real migrations, with two tenants. Case numbers are those of the multi-tenancy audit, section 4.
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import type { PrismaClient } from "../src/generated/prisma/client";
+import { loadBankCard } from "../src/lib/dashboard";
+import { claimLock, releaseLock } from "../src/lib/job-lock";
+import { mergeCategories, moveToGroup, previewMerge, renameCategory, renameGroup } from "../src/lib/review/category-admin";
+import { prismaClassifyStore } from "../src/lib/review/prisma-store";
+import { loadPeople, loadTxnViews, reviewBadgeCount } from "../src/lib/review/queries";
+import { classifyManually, confirmRule, describeUndo, setRuleActive, undoLast } from "../src/lib/review/service";
+import { applyRules } from "../src/lib/rules/apply";
+import { lockMonth } from "../src/lib/snapshots";
+import { getLastCloverSyncAt, getLastSyncSummary } from "../src/lib/sync-now";
+import { SCOPED_MODELS, TenantViolation, UNSCOPED_WITH_BUSINESS_ID, tenantDb } from "../src/lib/tenant-db";
+import { userDb } from "../src/lib/user-db";
+import { MONTH, tenantHarness, type SeededTenant } from "./lib/tenant-harness";
+
+/** Every model with a businessId column is either scoped or excluded for a stated reason; relation lists match the schema. */
+function schemaCoverage() {
+  const schema = readFileSync("prisma/schema.prisma", "utf8");
+  const models = [...schema.matchAll(/^model (\w+) \{\n([\s\S]*?)^\}/gm)].map((m) => ({ name: m[1], fields: [...m[2].matchAll(/^ {2}(\w+)\s+(\w+)/gm)].map((f) => ({ name: f[1], type: f[2] })) }));
+  const names = new Set(models.map((m) => m.name));
+  assert.ok(names.size >= 17, "models found in the schema");
+  const withId = models.filter((m) => m.fields.some((f) => f.name === "businessId")).map((m) => m.name);
+  assert.deepEqual(withId.filter((m) => !(m in SCOPED_MODELS) && !(m in UNSCOPED_WITH_BUSINESS_ID)), [], "a model with businessId is missing from SCOPED_MODELS (src/lib/tenant-db.ts)");
+  assert.deepEqual([...Object.keys(SCOPED_MODELS), ...Object.keys(UNSCOPED_WITH_BUSINESS_ID)].filter((m) => !withId.includes(m)), [], "listed, but has no businessId");
+  assert.deepEqual(Object.keys(UNSCOPED_WITH_BUSINESS_ID).sort(), ["LoginToken", "Membership", "PlaidItem"], "adding an exclusion needs a decision");
+  for (const m of models.filter((x) => x.name in SCOPED_MODELS)) {
+    assert.deepEqual([...SCOPED_MODELS[m.name]].sort(), m.fields.filter((f) => names.has(f.type)).map((f) => f.name).sort(), `${m.name}: relation fields`);
+  }
+}
+
+const refused = (p: PromiseLike<unknown>, message: RegExp) => assert.rejects(async () => await p, (e: unknown) => e instanceof TenantViolation && message.test(e.message));
+const notFound = (p: PromiseLike<unknown>) => assert.rejects(async () => await p, (e: unknown) => (e as { code?: string }).code === "P2025");
+
+async function main() {
+  schemaCoverage();
+
+  const h = await tenantHarness();
+  const { client, shop: a, other: b } = h;
+  const clientFor = (t: SeededTenant, role: "OWNER" | "ADMIN" | "VIEWER" = "ADMIN") => tenantDb({ businessId: t.id, role }, client);
+  const dbA = clientFor(a);
+  const dbB = clientFor(b);
+  // the app's stores are typed against the plain client
+  const as = (t: typeof dbA) => t as unknown as PrismaClient;
+  const storeA = prismaClassifyStore(as(dbA), a.id, "a");
+  const storeB = prismaClassifyStore(as(dbB), b.id, "b");
+
+  const MODELS = ["auditLog", "bankAccount", "bankTransaction", "category", "categoryGroup", "cloverOrder", "cloverPayment", "cloverRefund", "cloverTender", "jobRun", "monthSnapshot", "rule", "settlement"] as const;
+  assert.deepEqual(MODELS.map((m) => m[0].toUpperCase() + m.slice(1)), Object.keys(SCOPED_MODELS).sort());
+  /** Every row of a tenant, read without the client under test. */
+  const everything = async (t: SeededTenant) => {
+    const out: unknown[] = [];
+    for (const m of MODELS) out.push(await (client[m] as unknown as { findMany(a: object): Promise<unknown[]> }).findMany({ where: { businessId: t.id }, orderBy: { id: "asc" } }));
+    return JSON.stringify(out);
+  };
+
+  try {
+    // ============ the client itself
+    for (const bad of [undefined, "", null]) assert.throws(() => tenantDb({ businessId: bad as unknown as string, role: "ADMIN" }, client), TenantViolation);
+
+    // reads without any businessId see one tenant only
+    assert.deepEqual((await dbB.bankTransaction.findMany()).map((t) => t.id).sort(), [...b.txnIds].sort());
+    assert.equal(await dbB.bankTransaction.count(), 2);
+    assert.equal((await dbB.bankTransaction.aggregate({ _sum: { amountCents: true } }))._sum.amountCents, b.bankCents);
+    assert.deepEqual((await dbB.bankTransaction.groupBy({ by: ["businessId"], _count: true })).map((g) => g.businessId), [b.id]);
+    assert.equal((await dbB.category.findFirst({ where: { OR: [{ id: a.categoryId }, { id: b.categoryId }] } }))!.id, b.categoryId);
+
+    // creates are stamped; naming another tenant is refused wherever it is written
+    const made = await dbB.categoryGroup.create({ data: { name: "Mine" } as never });
+    assert.equal(made.businessId, b.id);
+    await dbB.categoryGroup.createMany({ data: [{ name: "Mine too" }] as never });
+    const upserted = await dbB.categoryGroup.upsert({ where: { id: "nothing" }, create: { name: "Upserted" } as never, update: {} });
+    assert.equal(upserted.businessId, b.id);
+    assert.equal((await client.categoryGroup.findFirstOrThrow({ where: { name: "Mine too" } })).businessId, b.id);
+
+    const before = await everything(a);
+    const bBefore = await everything(b);
+    for (const attempt of [
+      () => dbB.rule.findMany({ where: { businessId: a.id } }),
+      () => dbB.rule.findMany({ where: { OR: [{ businessId: a.id }, { id: b.ruleId }] } }),
+      () => dbB.rule.count({ where: { NOT: { businessId: { not: a.id } } } }),
+      () => dbB.rule.findUnique({ where: { businessId_key: { businessId: a.id, key: "test:acme" } } }),
+      () => dbB.categoryGroup.create({ data: { businessId: a.id, name: "x" } }),
+      () => dbB.categoryGroup.createMany({ data: [{ businessId: b.id, name: "y" }, { businessId: a.id, name: "z" }] }),
+      () => dbB.categoryGroup.upsert({ where: { id: made.id }, create: { businessId: a.id, name: "x" }, update: {} }),
+      () => dbB.categoryGroup.update({ where: { id: made.id }, data: { businessId: a.id } }),
+      () => dbB.categoryGroup.updateMany({ data: { businessId: a.id } }),
+    ]) await refused(attempt(), /names another tenant/);
+
+    await refused(dbB.categoryGroup.update({ where: { id: made.id }, data: { business: { connect: { id: a.id } } } }), /"business" relation/);
+    await refused(dbB.category.update({ where: { id: b.categoryId }, data: { group: { connect: { id: a.groupId } } } }), /"group" relation/);
+    await refused(dbB.categoryGroup.create({ data: { name: "n", categories: { connect: { id: a.categoryId } } } as never }), /"categories" relation/);
+
+    // what can't be limited to a tenant is refused, inside a transaction too
+    await refused(dbB.business.count(), /not available/);
+    await refused(dbB.plaidItem.findMany(), /not available/);
+    await refused(dbB.user.findMany(), /not available/);
+    await refused(dbB.membership.findMany(), /not available/);
+    await refused(dbB.loginToken.findMany(), /not available/);
+    await refused(dbB.$queryRaw`SELECT 1`, /raw SQL/);
+    await refused(dbB.$executeRawUnsafe(`UPDATE "Rule" SET "active" = false`), /raw SQL/);
+    await refused(dbB.$transaction(async (tx) => tx.$executeRaw`DELETE FROM "Rule"`), /raw SQL/);
+    await refused(dbB.$transaction(async (tx) => tx.business.count()), /not available/);
+
+    // a VIEWER reads, and every write is refused
+    const viewer = clientFor(b, "VIEWER");
+    assert.equal(await viewer.bankTransaction.count(), 2);
+    for (const attempt of [
+      () => viewer.categoryGroup.create({ data: { name: "v" } as never }),
+      () => viewer.categoryGroup.createMany({ data: [{ name: "v" }] as never }),
+      () => viewer.categoryGroup.createManyAndReturn({ data: [{ name: "v" }] as never }),
+      () => viewer.categoryGroup.update({ where: { id: made.id }, data: { name: "v" } }),
+      () => viewer.categoryGroup.updateMany({ data: { name: "v" } }),
+      () => viewer.categoryGroup.updateManyAndReturn({ data: { name: "v" } }),
+      () => viewer.categoryGroup.upsert({ where: { id: made.id }, create: { name: "v" } as never, update: { name: "v" } }),
+      () => viewer.categoryGroup.delete({ where: { id: made.id } }),
+      () => viewer.categoryGroup.deleteMany(),
+      () => viewer.$transaction(async (tx) => tx.categoryGroup.deleteMany()),
+    ]) await refused(attempt(), /read-only/);
+    assert.equal(await everything(a), before);
+    assert.equal(await everything(b), bBefore, "a refused call wrote nothing");
+
+    // ============ case 4: locking a month in A doesn't freeze B
+    await lockMonth({ businessId: a.id, month: MONTH, data: { who: "a" }, inputsHash: "a" });
+    assert.deepEqual([...(await storeA.lockedMonths())], [MONTH]);
+    assert.deepEqual([...(await storeB.lockedMonths())], []);
+    assert.equal(await dbB.monthSnapshot.count(), 0);
+    assert.equal((await classifyManually(storeA, { txnId: a.txnIds[1], value: `cat:${a.categoryId}`, always: false })).ok, false);
+    assert.equal((await classifyManually(storeB, { txnId: b.txnIds[1], value: `cat:${b.categoryId}`, always: false })).ok, true);
+    assert.equal((await undoLast(storeB)).ok, true);
+    // job locks too
+    assert.equal(await claimLock(a.id, "lock-send:x", "10 minutes"), true);
+    assert.equal(await claimLock(b.id, "lock-send:x", "10 minutes"), true);
+    await releaseLock(b.id, "lock-send:x");
+    assert.equal(await claimLock(a.id, "lock-send:x", "10 minutes"), false);
+
+    // ============ case 1: A's ids used from B give "not found" and change nothing
+    const snapshot = await client.monthSnapshot.findFirstOrThrow({ where: { businessId: a.id } });
+    const aNow = await everything(a);
+    const targets: [string, { findUnique(a: object): PromiseLike<unknown>; findFirst(a: object): PromiseLike<unknown>; update(a: object): PromiseLike<unknown>; updateMany(a: object): PromiseLike<{ count: number }>; delete(a: object): PromiseLike<unknown>; deleteMany(a: object): PromiseLike<{ count: number }> }, string][] = [
+      ["transaction", dbB.bankTransaction as never, a.txnIds[0]],
+      ["category", dbB.category as never, a.categoryId],
+      ["rule", dbB.rule as never, a.ruleId],
+      ["group", dbB.categoryGroup as never, a.groupId],
+      ["account", dbB.bankAccount as never, a.accountId],
+      ["snapshot", dbB.monthSnapshot as never, snapshot.id],
+    ];
+    for (const [what, model, id] of targets) {
+      assert.equal(await model.findUnique({ where: { id } }), null, what);
+      assert.equal(await model.findFirst({ where: { id } }), null, what);
+      await notFound(model.update({ where: { id }, data: {} }));
+      await notFound(model.delete({ where: { id } }));
+      assert.equal((await model.updateMany({ where: { id }, data: {} })).count, 0, what);
+      assert.equal((await model.deleteMany({ where: { id } })).count, 0, what);
+    }
+    assert.equal(await storeB.getTxn(a.txnIds[0]), null);
+    assert.equal(await storeB.getRule(a.ruleId), null);
+    assert.equal((await classifyManually(storeB, { txnId: a.txnIds[0], value: `cat:${b.categoryId}`, always: true })).ok, false);
+    assert.equal((await classifyManually(storeB, { txnId: b.txnIds[0], value: `cat:${a.categoryId}`, always: true })).ok, false);
+    assert.equal((await confirmRule(storeB, a.ruleId)).ok, false);
+    assert.equal((await setRuleActive(storeB, a.ruleId, false)).ok, false);
+    assert.equal((await renameCategory(as(dbB), b.id, "b", a.categoryId, "Taken")).ok, false);
+    assert.equal((await renameGroup(as(dbB), b.id, "b", a.groupId, "Taken")).ok, false);
+    assert.equal((await moveToGroup(as(dbB), b.id, "b", b.categoryId, a.groupId)).ok, false);
+    // the second layer: the right client handed the wrong tenant's id refuses outright
+    await refused(renameCategory(as(dbB), a.id, "b", a.categoryId, "Taken"), /another tenant/);
+    await refused(prismaClassifyStore(as(dbB), a.id, "b").getRule(a.ruleId), /another tenant/);
+    assert.equal(await everything(a), aNow);
+
+    // ============ case 3: rules, pairing, "Always", undo and merge stay inside one tenant
+    // pairing: a transfer out in A and the matching one in B are not a pair; B's own two sides are
+    const itemB = await client.plaidItem.findFirstOrThrow({ where: { businessId: b.id } });
+    const savings = await client.bankAccount.create({ data: { businessId: b.id, plaidItemId: itemB.id, plaidAccountId: "acct-other-2", name: "Savings", mask: "5555", type: "depository", subtype: "savings", included: true } });
+    const move = (t: SeededTenant, accountId: string, id: string, cents: number, raw: string) =>
+      client.bankTransaction.create({ data: { businessId: t.id, accountId, plaidTransactionId: id, date: new Date("2026-04-10T00:00:00Z"), amountCents: cents, rawDescription: raw } });
+    const aOut = await move(a, a.accountId, "pair-a-out", 5000, "ONLINE BANKING TRANSFER TO CHK 5555");
+    const bIn = await move(b, savings.id, "pair-b-in", -5000, "ONLINE BANKING TRANSFER FROM CHK 0000");
+    const bOut2 = await move(b, b.accountId, "pair-b-out2", 7000, "ONLINE BANKING TRANSFER TO CHK 5555");
+    const bIn2 = await move(b, savings.id, "pair-b-in2", -7000, "ONLINE BANKING TRANSFER FROM CHK 0000");
+
+    const aRows = await everything(a);
+    await applyRules(storeB, { all: true });
+    assert.equal(await everything(a), aRows, "B's rules leave A alone");
+    await applyRules(storeA, { all: true });
+    const row = (id: string) => client.bankTransaction.findUniqueOrThrow({ where: { id } });
+    assert.equal((await row(aOut.id)).pairId, null);
+    assert.equal((await row(bIn.id)).pairId, null);
+    assert.ok((await row(bOut2.id)).pairId);
+    assert.equal((await row(bOut2.id)).pairId, (await row(bIn2.id)).pairId);
+
+    // "Always do this": both tenants have the same merchant; only B gets the rule and the change
+    const may = (t: SeededTenant, n: number) =>
+      client.bankTransaction.create({ data: { businessId: t.id, accountId: t.accountId, plaidTransactionId: `always-${t.id}-${n}`, date: new Date(`2026-05-1${n}T00:00:00Z`), amountCents: 100 + n, rawDescription: "SOMETHING NOBODY KNOWS" } });
+    await may(a, 1);
+    const [b1, b2] = [await may(b, 1), await may(b, 2)];
+    const aRows2 = await everything(a);
+    const done = await classifyManually(storeB, { txnId: b1.id, value: `cat:${b.categoryId}`, always: true });
+    assert.ok(done.ok && done.rulesSaved === 1);
+    assert.equal((await row(b2.id)).categoryId, b.categoryId, "B's other row follows the new rule");
+    assert.equal(await everything(a), aRows2);
+
+    // undo: A has nothing of its own to undo, and undoing in B leaves A alone
+    assert.equal(await describeUndo(storeA), null);
+    assert.equal((await undoLast(storeA)).ok, false);
+    assert.equal((await undoLast(storeB)).ok, true);
+    assert.equal((await row(b2.id)).categoryId, null);
+    assert.equal(await everything(a), aRows2);
+
+    // merge: A's category can't be merged from B, in either direction; a merge inside B stays there
+    const second = await dbB.category.findFirstOrThrow({ where: { treatment: "PNL_EXPENSE", archived: false, groupId: { not: null }, NOT: { id: b.categoryId } } });
+    assert.equal((await previewMerge(as(dbB), b.id, a.categoryId, second.id)).ok, false);
+    assert.equal((await mergeCategories(as(dbB), b.id, "b", b.categoryId, a.categoryId)).ok, false);
+    assert.equal((await mergeCategories(as(dbB), b.id, "b", b.categoryId, second.id)).ok, true);
+    assert.equal((await client.rule.findUniqueOrThrow({ where: { id: b.ruleId } })).categoryId, second.id);
+    assert.equal(await everything(a), aRows2);
+
+    // ============ case 7: badge, People, sync summary and bank status show one tenant only
+    const zelle = (t: SeededTenant, name: string) => move(t, t.accountId, `zelle-${name}`, 4200, `ZELLE PAYMENT TO ${name} CONF# 123`);
+    await zelle(a, "ALICE");
+    await zelle(b, "BOB");
+    for (const [t, tdb, mine, theirs] of [[a, dbA, "ALICE", "BOB"], [b, dbB, "BOB", "ALICE"]] as const) {
+      const people = JSON.stringify(await loadPeople(as(tdb), t.id)).toUpperCase();
+      assert.ok(people.includes(mine) && !people.includes(theirs), `People of ${mine}`);
+      const queue = await loadTxnViews(as(tdb), t.id, { reviewOnly: true });
+      const own = new Set((await client.bankTransaction.findMany({ where: { businessId: t.id } })).map((r) => r.id));
+      assert.ok(queue.length && queue.every((v) => own.has(v.id)));
+    }
+    // the badge: a locked month in A hides A's rows from A's count and does nothing to B's
+    const badge = async (t: SeededTenant, tdb: typeof dbA) => reviewBadgeCount(as(tdb), t.id);
+    const [badgeA, badgeB] = [await badge(a, dbA), await badge(b, dbB)];
+    await zelle(b, "CAROL");
+    assert.deepEqual([await badge(a, dbA), await badge(b, dbB)], [badgeA, badgeB + 1]);
+
+    const sync = (t: SeededTenant, headline: string) => client.auditLog.create({ data: { businessId: t.id, actor: "x", action: "sync_result", entity: "sync", payload: { headline, cloverOk: t.id === a.id } } });
+    await sync(a, "from a");
+    assert.equal(await getLastSyncSummary(b.id), null);
+    await sync(b, "from b");
+    assert.equal((await getLastSyncSummary(a.id) as unknown as { headline: string }).headline, "from a");
+    assert.equal((await getLastSyncSummary(b.id) as unknown as { headline: string }).headline, "from b");
+    assert.ok(await getLastCloverSyncAt(a.id));
+    assert.equal(await getLastCloverSyncAt(b.id), null);
+    assert.deepEqual((await dbB.auditLog.findMany({ where: { action: "sync_result" } })).map((r) => r.businessId), [b.id]);
+
+    process.env.PLAID_ENV = "sandbox";
+    process.env.ENCRYPTION_KEY = randomBytes(32).toString("base64"); // the harness's fake tokens then read as unusable, which names the bank all the same
+    await client.plaidItem.updateMany({ where: { businessId: b.id }, data: { institutionName: "B's Bank" } });
+    for (const [t, name] of [[a, "Test Bank"], [b, "B's Bank"]] as const) {
+      const card = await loadBankCard({ id: t.id } as never);
+      assert.deepEqual(card.kind === "banks" && card.banks.map((x) => x.institution), [name]);
+    }
+    assert.deepEqual((await dbA.bankAccount.findMany()).map((x) => x.id), [a.accountId]);
+
+    // ============ the user client: by person, not by tenant
+    assert.throws(() => userDb("", client));
+    assert.throws(() => userDb(undefined as unknown as string, client));
+    const ann = await client.user.create({ data: { email: "ann@example.test" } });
+    const bea = await client.user.create({ data: { email: "bea@example.test" } });
+    await client.membership.create({ data: { userId: ann.id, businessId: a.id, role: "OWNER" } });
+    await client.membership.create({ data: { userId: bea.id, businessId: b.id, role: "VIEWER" } });
+    await client.plaidItem.updateMany({ where: { businessId: a.id }, data: { ownerUserId: ann.id } });
+    const annItem = await client.plaidItem.findFirstOrThrow({ where: { ownerUserId: ann.id } });
+    assert.equal((await userDb(ann.id, client).user())!.email, "ann@example.test");
+    assert.deepEqual((await userDb(ann.id, client).memberships()).map((m) => [m.business.slug, m.role]), [["shop", "OWNER"]]);
+    const items = await userDb(ann.id, client).plaidItems("sandbox");
+    assert.deepEqual(items.map((i) => i.id), [annItem.id]);
+    assert.ok(!("accessTokenEnc" in items[0]), "the token is not handed out");
+    assert.deepEqual(await userDb(bea.id, client).plaidItems(), [], "B's item has no recorded owner, so it is nobody's");
+    assert.equal(await userDb(bea.id, client).plaidItem(annItem.id), null);
+
+    // ============ cases that need later steps
+    for (const [n, what, step] of [
+      [2, "the database rejects another tenant's category or group on a row (a bare foreign id passes the client today)", "10, tenant-matching constraints"],
+      [5, "a non-member gets nothing from each tenant's pages, actions, routes and CSV (shop-only version: test:access)", "8, tenant in the URL"],
+      [6, "one bank login split across two tenants: add, modify, remove, pending to posted", "15, sync resolves per account"],
+      [8, "crons use each tenant's recipients and workbook, and one failure doesn't stop the others", "14, per-tenant reports and crons"],
+    ] as const) console.log(`pending  case ${n}: ${what} [step ${step}]`);
+  } finally {
+    await h.close();
+  }
+  console.log("ok  tenant client: schema coverage, refusals, cases 1, 3, 4, 7, user client");
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
