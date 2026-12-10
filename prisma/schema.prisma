@@ -531,15 +531,15 @@ model MonthSnapshot {
 
 model LoginToken {
   id         String    @id @default(cuid())
-  businessId String
-  business   Business  @relation(fields: [businessId], references: [id])
+  businessId String? // no longer written: signing in is not about a tenant
+  business   Business? @relation(fields: [businessId], references: [id], onDelete: Restrict)
   email      String
   tokenHash  String    @unique // sha256 of the emailed token
   expiresAt  DateTime
   usedAt     DateTime?
   createdAt  DateTime  @default(now())
 
-  @@index([businessId, email])
+  @@index([email])
 }
 
 // Idempotency/visibility for cron jobs (e.g. job="monthly-close", period="2026-09").
@@ -559,8 +559,8 @@ model JobRun {
 
 model AuditLog {
   id         String   @id @default(cuid())
-  businessId String
-  business   Business @relation(fields: [businessId], references: [id])
+  businessId String? // null only for sign-in events (database check): everything else is about one tenant
+  business   Business? @relation(fields: [businessId], references: [id], onDelete: Restrict)
   actor      String
   action     String
   entity     String?

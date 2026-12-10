@@ -59,6 +59,28 @@ async function tenantBackfill(dir: string) {
   await two.close();
 }
 
+/** Sign-in rows lose their tenant, everything else keeps it, and writing the old way still works (rollback). */
+async function tenantFreeLogins(dir: string) {
+  const LOGINS = "20261210000000_tenant_free_logins";
+  const db = await beforeTenants(dir, 1);
+  await db.exec(readFileSync(join(dir, TENANTS, "migration.sql"), "utf8"));
+  const token = (id: string, business: string) => db.exec(`INSERT INTO "LoginToken"(id,"businessId",email,"tokenHash","expiresAt") VALUES ('${id}',${business},'o@x.com','${id}',now())`);
+  const audit = (id: string, business: string, action: string) => db.exec(`INSERT INTO "AuditLog"(id,"businessId",actor,action) VALUES ('${id}',${business},'a','${action}')`);
+  await token("t1", "'b1'");
+  await audit("a1", "'b1'", "login_passcode_ok");
+  await audit("a2", "'b1'", "report.file");
+  await db.exec(readFileSync(join(dir, LOGINS, "migration.sql"), "utf8"));
+
+  const tenants = async (table: string) => (await db.query<{ id: string; businessId: string | null }>(`SELECT id, "businessId" FROM "${table}" ORDER BY id`)).rows.map((r) => [r.id, r.businessId]);
+  assert.deepEqual(await tenants("LoginToken"), [["t1", null]]);
+  assert.deepEqual(await tenants("AuditLog"), [["a1", null], ["a2", "b1"]]);
+  await token("t2", "'b1'"); // the previous deployment still writes the tenant
+  await token("t3", "NULL");
+  await audit("a3", "NULL", "login_passcode_failed");
+  await rejects(audit("a4", "NULL", "report.file"), /tenant_unless_sign_in/, "other audit rows need a tenant");
+  await db.close();
+}
+
 async function main() {
   const db = new PGlite();
   const dir = join(process.cwd(), "prisma/migrations");
@@ -98,7 +120,8 @@ async function main() {
   );
   await db.close();
   await tenantBackfill(dir);
-  console.log("migrations + snapshot trigger + tenant backfill ok");
+  await tenantFreeLogins(dir);
+  console.log("migrations + snapshot trigger + tenant backfill + tenant-free logins ok");
 }
 main().catch((e) => {
   console.error(e);

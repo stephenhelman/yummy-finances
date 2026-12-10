@@ -40,7 +40,7 @@ Vercel → Project → Settings → Environment Variables → **Production**.
 | `ENCRYPTION_KEY_PREVIOUS` | **Leave unset.** Set only for the duration of a [key rotation](#key-rotation): the OLD key, so existing tokens stay readable until they are re-encrypted. `preflight` warns while it is set. |
 | `AUTH_SECRET` | `openssl rand -base64 48` (32+ characters) |
 | `CRON_SECRET` | `openssl rand -base64 32` (16+ characters). Also guards `/api/preflight`. |
-| `ADMIN_USER_EMAILS` | Comma-separated addresses (you and the owner). Used to bootstrap the first users and, until they exist, to decide who may sign in |
+| `ADMIN_USER_EMAILS` | Comma-separated addresses (you and the owner). Only the [bootstrap](#first-users-and-memberships) reads it: it refuses addresses that are not listed. It does not let anyone sign in |
 | `APP_URL` | The public **https** URL, no trailing slash, e.g. `https://yummy-finances.vercel.app` (the project's `*.vercel.app` address; use the **production** domain, not a per-deployment preview URL). Sign-in links are built from it. |
 | `PLAID_CLIENT_ID` | Plaid Dashboard → Developers → Keys |
 | `PLAID_SECRET` | The **production** secret |
@@ -191,16 +191,14 @@ Fix every `FAIL` before going on. A **"redirect URI registered"** failure means 
 
 ## 6. Log in
 
-Open `https://<project>.vercel.app/login`, enter an address from `ADMIN_USER_EMAILS`, open the emailed link (valid 15 minutes, single use), click **Sign in**. There is no bypass on Vercel; if the email does not arrive, fix the Apps Script mailer (`preflight` tells you why; remember a script edit only goes live after **Manage deployments → New version**).
-
-The emailed link says to open it in your phone's **main browser** (Safari on iPhone, Chrome on Android), not inside the Mail/Gmail app, so the session cookie stays where you will use the app. A session lasts 14 days.
+Only users can sign in, so on a new database run [the bootstrap](#first-users-and-memberships) first. Then open `https://<project>.vercel.app/login`, enter your address, open the emailed link (valid 15 minutes, single use), click **Sign in**. An address with no user gets the same "check your email" screen and no email. There is no bypass on Vercel; if the email does not arrive, fix the Apps Script mailer (`preflight` tells you why; remember a script edit only goes live after **Manage deployments → New version**).
 
 ### Emergency access
 
 Use this only if the mailer is broken and you cannot get a login email (for example the Apps Script authorization lapsed or its quota ran out).
 
 1. In Vercel, set `LOGIN_PASSCODE` to a passphrase of **at least 20 characters** and redeploy.
-2. Open `https://<project>.vercel.app/login`, enter it under **Passcode**, tap **Sign in with passcode**. Five wrong tries from one IP lock that IP out for 15 minutes. The audit log records every attempt (IP only, never the passcode) and the session as `passcode`.
+2. Open `https://<project>.vercel.app/login`, enter it under **Passcode**, tap **Sign in with passcode**. Five wrong tries from one IP lock that IP out for 15 minutes. The audit log records every attempt (IP only, never the passcode) and the session as `passcode`. It signs in as the platform admin's user, so it needs [the bootstrap](#first-users-and-memberships) to have run.
 3. When the mailer is fixed, **remove `LOGIN_PASSCODE` from Vercel and redeploy**. The passcode form and route turn off again and any passcode sessions stop working. (`preflight` warns while it is set in production.)
 
 Changing the passcode does not sign out an existing passcode session; to force everyone out, change `AUTH_SECRET`.
@@ -276,9 +274,9 @@ If it fails: a message starting with `Category` or `Rule` names the problem (for
 
 ---
 
-## First users and memberships (once, after the tenant migration is deployed)
+## First users and memberships
 
-This creates the two users, makes them members of the shop (the owner as OWNER, the platform admin as ADMIN) and records the owner as the owner of the shop's connected banks. Both addresses must already be in `ADMIN_USER_EMAILS`.
+Access is by membership only: nobody can sign in, by link or by passcode, until this has run. It creates the two users, makes them members of the shop (the owner as OWNER, the platform admin as ADMIN) and records the owner as the owner of the shop's connected banks. Both addresses must be in `ADMIN_USER_EMAILS`. It needs only `CRON_SECRET`, so it works when no one can sign in.
 
 ```bash
 read -rs CRON_SECRET            # paste the production CRON_SECRET
@@ -288,9 +286,39 @@ curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" -H "Content-Type: applic
 unset CRON_SECRET
 ```
 
-**Who can sign in.** Once both users exist, access comes from memberships only: removing an address from `ADMIN_USER_EMAILS` no longer removes anyone's access (delete the membership instead). Roles: OWNER and ADMIN can do everything, VIEWER can only read. The passcode signs in as the platform admin's user. Until both users exist, an address in the list still gets in as before, and each use is written to the audit log as `auth.fallback_used`; after this step no new rows should appear.
+The first run answers with `users.created: 2`, `memberships.created: 2` and `plaidItems.updated` equal to the number of connected banks. Check which address is which before you send it: the first run cannot detect that they are swapped. Running it again is safe and reports everything as `unchanged`. A `wouldChange` count means something already differs (a role, the platform admin flag, or a bank's owner) and was left alone; add `"force":true` only if you mean to overwrite it. A bank connected later has no recorded owner until this is run again. On dev: `npm run tenants:bootstrap -- --target dev`.
 
-The response is counts only. Running it again is safe and reports everything as `unchanged`. A `wouldChange` count means something already differs (a role, the platform admin flag, or a bank's owner) and was left alone; add `"force":true` only if you mean to overwrite it. On dev: `npm run tenants:bootstrap -- --target dev`.
+**Who can sign in.** Users with a membership. OWNER and ADMIN can do everything, VIEWER can only read. The passcode signs in as the platform admin's user. To remove someone's access, delete their membership: editing `ADMIN_USER_EMAILS` does not do it.
+
+---
+
+## Milestone 1 release: users, memberships and roles
+
+One release with both tenant migrations. Do it when you can finish it in one sitting: between step 3 and step 4 **nobody can sign in** (the monthly jobs are unaffected). Both migrations only add or relax things, so the deployment that is live today keeps working on the migrated database.
+
+**Before you start**
+
+- In Vercel (Production), `ADMIN_USER_EMAILS` holds both addresses: yours and the owner's.
+- `vercel env ls preview` lists nothing (step 1).
+- The production database has exactly one `Business` row (Neon SQL editor: `SELECT count(*) FROM "Business";`). The first migration stops, changing nothing, if there are more.
+
+**In order**
+
+1. **Neon snapshot.** In the Neon console, create a branch from the production branch and name it `before-milestone-1`.
+2. **Migrate production**, with the one-off `DIRECT_URL` from [step 2](#2-migrate-the-production-database): `npm run db:deploy -- --target prod`. Check the printed endpoint, and expect exactly two migrations: `20261209000000_tenants_users_memberships` and `20261210000000_tenant_free_logins`. Then `npm run db:status -- --target prod`.
+3. **Push** `main` with the merged `multi-tenant` branch.
+4. **Wait** until the Vercel Production deployment says **Ready**.
+5. **Bootstrap**: [First users and memberships](#first-users-and-memberships).
+6. **Preflight** ([step 5](#5-run-the-preflight-against-production)). It must show `access: platform admin` **PASS**, `access: shop owner` **PASS** and `migrations` **PASS**, and no FAIL anywhere.
+7. **Log in on your phone** with an emailed link, open the dashboard, and have the owner do the same. A phone that was already signed in stays signed in.
+
+**If login fails**
+
+1. Run the preflight (it needs no sign-in). If an `access:` check fails, run the bootstrap again and read its answer. The passcode cannot help here: with no platform admin user it signs in as nobody and returns you to the sign-in page.
+2. If the checks pass and only the email is the problem: set `LOGIN_PASSCODE` (20+ characters, [Emergency access](#emergency-access)) in Vercel, **redeploy**, sign in with it (you act as the platform admin), then investigate. Remove it and redeploy when done.
+3. If you cannot get in either way: in Vercel, **roll back** to the previous Production deployment (Deployments → the one before → **Instant Rollback**). It works with the migrated database and signs people in by `ADMIN_USER_EMAILS` as before. Leave the database as it is, and investigate on dev.
+
+If a migration itself fails, nothing in it is applied; Prisma records it as failed. With the same one-off `DIRECT_URL`: `npx prisma migrate resolve --rolled-back <migration name>`, after checking the endpoint, then fix and retry. Do not push until `db:status` is clean.
 
 ---
 

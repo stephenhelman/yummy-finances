@@ -5,7 +5,6 @@ import type { MembershipRole } from "@/generated/prisma/client";
 import { canSignIn, platformAdmin, resolveAccess, sessionUser, upgradedSession, type Access, type Member } from "@/lib/access";
 import { db } from "@/lib/db";
 import { isDevAuthBypass } from "@/lib/dev-auth";
-import { adminEmails } from "@/lib/env";
 import { isMailConfigured } from "@/lib/apps-script";
 import { sendLoginEmail } from "@/lib/email";
 import { passcodeStatus } from "@/lib/passcode";
@@ -18,7 +17,7 @@ import {
   verifySessionToken,
   type Session,
 } from "@/lib/session";
-import { getShopTenant, type Tenant } from "@/lib/tenant";
+import type { Tenant } from "@/lib/tenant";
 
 const TOKEN_TTL_MS = 15 * 60 * 1000;
 const MAX_TOKENS_PER_WINDOW = 3;
@@ -32,19 +31,16 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
  */
 export async function requestMagicLink(rawEmail: string): Promise<void> {
   const email = rawEmail.trim().toLowerCase();
-  if (!email || !isMailConfigured() || !(await canSignIn(db, email, adminEmails()))) return;
+  if (!email || !isMailConfigured() || !(await canSignIn(db, email))) return;
 
-  // sign-in is not tenant-scoped yet; its tokens are recorded against the shop
-  const business = await getShopTenant(db);
   const recent = await db.loginToken.count({
-    where: { businessId: business.id, email, createdAt: { gt: new Date(Date.now() - WINDOW_MS) } },
+    where: { email, createdAt: { gt: new Date(Date.now() - WINDOW_MS) } },
   });
   if (recent >= MAX_TOKENS_PER_WINDOW) return;
 
   const token = randomBytes(32).toString("base64url");
   await db.loginToken.create({
     data: {
-      businessId: business.id,
       email,
       tokenHash: sha256(token),
       expiresAt: new Date(Date.now() + TOKEN_TTL_MS),
@@ -64,7 +60,7 @@ export async function consumeMagicLink(token: string): Promise<string | null> {
     where: { id: row.id, usedAt: null },
     data: { usedAt: new Date() },
   });
-  if (count !== 1 || !(await canSignIn(db, row.email, adminEmails()))) return null;
+  if (count !== 1 || !(await canSignIn(db, row.email))) return null;
   return row.email;
 }
 
@@ -99,16 +95,20 @@ async function upgradeCookie(session: Session): Promise<void> {
 }
 
 async function currentAccess(tenant: Tenant, minRole: MembershipRole): Promise<Access> {
-  if (isDevAuthBypass()) {
-    const email = adminEmails()[0] ?? "dev@localhost";
-    const access = await resolveAccess(db, { email }, tenant, minRole, adminEmails());
-    return access.kind === "ok" || access.kind === "low-role" ? access : { kind: "ok", member: { userId: null, email, actor: email, role: "OWNER", fallback: false } };
-  }
+  if (isDevAuthBypass()) return bypassAccess(tenant, minRole);
   const session = await verifySessionToken((await cookies()).get(SESSION_COOKIE)?.value);
   if (!session || (session.via === "passcode" && passcodeStatus() !== "enabled")) return { kind: "signed-out" };
-  const access = await resolveAccess(db, session, tenant, minRole, adminEmails());
+  const access = await resolveAccess(db, session, tenant, minRole);
   if (access.kind === "ok") await upgradeCookie(session);
   return access;
+}
+
+/** Local development with login turned off (src/lib/dev-auth.ts): acts as the platform admin, or as nobody in particular. */
+async function bypassAccess(tenant: Tenant, minRole: MembershipRole): Promise<Access> {
+  const admin = await platformAdmin(db);
+  const access = admin ? await resolveAccess(db, { email: admin.email }, tenant, minRole) : null;
+  if (access?.kind === "ok" || access?.kind === "low-role") return access;
+  return { kind: "ok", member: { userId: "dev", email: "dev@localhost", actor: "dev@localhost", role: "OWNER" } };
 }
 
 /**

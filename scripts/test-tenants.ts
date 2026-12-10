@@ -138,9 +138,9 @@ async function main() {
     await releaseLock(other.id, "sync");
     assert.equal(await claimLock(shop.id, "sync", "10 minutes"), false, "releasing one tenant's lock keeps the other's");
 
-    // ---- sign-in bookkeeping, which has no tenant yet, goes to the shop
+    // ---- signing in is not about a tenant
     await passcodeStore.record("failed", "203.0.113.1");
-    assert.equal((await client.auditLog.findFirstOrThrow({ where: { action: "login_passcode_failed" } })).businessId, shop.id);
+    assert.equal((await client.auditLog.findFirstOrThrow({ where: { action: "login_passcode_failed" } })).businessId, null);
   } finally {
     await h.close();
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { CLI_ONLY_VARS, REQUIRED_VARS, checkEnvVars, isDeployed, scrub, tenantsCheck, tokenKeyCheck, type TokenProbe } from "../src/lib/preflight-env";
+import { CLI_ONLY_VARS, REQUIRED_VARS, checkEnvVars, isDeployed, scrub, tenantsCheck, tokenKeyCheck, type TokenProbe, accessChecks } from "../src/lib/preflight-env";
 import { PlaidItemUnusableError, unlockItemToken } from "../src/lib/plaid-item";
 import { encrypt } from "../src/lib/crypto";
 import { assertPreviewHasDatabase } from "../src/lib/preview-guard";
@@ -126,6 +126,12 @@ const by = (cs: ReturnType<typeof checkEnvVars>, name: string) => cs.find((c) =>
   assert.equal(isDeployed({ VERCEL_ENV: "preview" }, "cli"), true);
   assert.equal(isDeployed({}, "cli"), false);
   assert.equal(isDeployed({ NODE_ENV: "production" }, "server"), true);
+  // no users or memberships fails: access is by membership only
+  assert.deepEqual(accessChecks(0, 0).map((c) => c.status), ["fail", "fail"]);
+  assert.deepEqual(accessChecks(1, 0).map((c) => c.status), ["pass", "fail"]);
+  assert.deepEqual(accessChecks(0, 1).map((c) => c.status), ["fail", "pass"]);
+  assert.deepEqual(accessChecks(1, 1).map((c) => c.status), ["pass", "pass"]);
+  assert.deepEqual(accessChecks(2, 1).map((c) => c.status), ["warn", "pass"]);
   assert.equal(by(checkEnvVars(full(), "cli"), "runtime: Node.js").status, "pass", `running on Node ${process.versions.node}`);
 }
 

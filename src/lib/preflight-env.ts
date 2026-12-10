@@ -248,3 +248,18 @@ export function rulesReadinessCheck(activeRules: number, backfillAt: Date | null
   }
   return { name, status: "pass", message: `${activeRules} active rules; backfill completed ${backfillAt.toISOString().slice(0, 10)}` };
 }
+
+/** Access is by membership only: without these two, nobody can open the shop (or the passcode stands for nobody). */
+export function accessChecks(platformAdmins: number, shopOwners: number): Check[] {
+  const fix = "run the bootstrap (DEPLOY.md, milestone 1)";
+  return [
+    platformAdmins === 0
+      ? { name: "access: platform admin", status: "fail", message: `none: the passcode signs in as nobody; ${fix}` }
+      : platformAdmins > 1
+        ? { name: "access: platform admin", status: "warn", message: `${platformAdmins} of them: the passcode needs exactly one` }
+        : { name: "access: platform admin", status: "pass", message: "1" },
+    shopOwners === 0
+      ? { name: "access: shop owner", status: "fail", message: `no OWNER membership on the shop; ${fix}` }
+      : { name: "access: shop owner", status: "pass", message: `${shopOwners} OWNER membership(s)` },
+  ];
+}

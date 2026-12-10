@@ -10,7 +10,3 @@ export function adminEmails(): string[] {
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
 }
-
-export function isAdminEmail(email: string): boolean {
-  return adminEmails().includes(email.trim().toLowerCase());
-}

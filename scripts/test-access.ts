@@ -2,11 +2,12 @@
 // handler under src/app is listed below with the access it needs; one that isn't listed fails this test, and each listed one
 // is called for real to prove it refuses who it should.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import Module from "node:module";
 import { join } from "node:path";
 import type { MembershipRole } from "../src/generated/prisma/client";
-import { FALLBACK_ACTION, bootstrapComplete, canSignIn, resolveAccess, upgradedSession, type Who } from "../src/lib/access";
+import { canSignIn, resolveAccess, upgradedSession, type Who } from "../src/lib/access";
 import { SESSION_COOKIE, createSessionToken, verifySessionToken } from "../src/lib/session";
 import { listTenants } from "../src/lib/tenant";
 import { tenantHarness } from "./lib/tenant-harness";
@@ -140,7 +141,7 @@ const ADMIN = "admin@example.test";
 const OWNER = "owner@example.test";
 const VIEWER = "viewer@example.test";
 const OUTSIDER = "outsider@example.test"; // a member of the other tenant only
-const LISTED = "listed@example.test"; // in the allowlist, no User row
+const LISTED = "listed@example.test"; // in ADMIN_USER_EMAILS, but no User row
 
 async function main() {
   const found = entryPoints().sort();
@@ -156,58 +157,51 @@ async function main() {
 
   const h = await tenantHarness();
   const { client, shop, other } = h;
-  const tenant = { id: shop.id, slug: "shop" };
-  const allowed = [ADMIN, OWNER, LISTED];
-  const access = (who: Who, min: MembershipRole = "ADMIN", on = tenant) => resolveAccess(client, who, on, min, allowed);
+  const access = (who: Who, min: MembershipRole = "ADMIN", on = { id: shop.id }) => resolveAccess(client, who, on, min);
   const kind = async (...args: Parameters<typeof access>) => (await access(...args)).kind;
-  const fallbacks = () => client.auditLog.count({ where: { action: FALLBACK_ACTION } });
   const passcode: Who = { email: "", via: "passcode" };
   const signIn = async (email: string, via?: "passcode") => void (cookie = await createSessionToken(email, Date.now(), via));
+  const gated = Object.entries(SURFACE).filter(([, need]) => need !== "public" && need !== "cron") as [string, "VIEWER" | "ADMIN"][];
+  const api = (key: string) => /route\.ts#/.test(key);
+
+  /** A sign-in link's token, as requestMagicLink stores it: under no tenant. */
+  const link = async (email: string) => {
+    const token = `token-for-${email}`;
+    await client.loginToken.create({ data: { email, tokenHash: createHash("sha256").update(token).digest("hex"), expiresAt: new Date(Date.now() + 60_000) } });
+    return token;
+  };
 
   try {
-    // ---- fallback, while the User table is empty
-    assert.equal(await bootstrapComplete(client), false);
-    const first = await access({ email: LISTED });
-    assert.deepEqual(first.kind === "ok" && [first.member.role, first.member.fallback, first.member.actor], ["OWNER", true, LISTED]);
-    assert.equal(await kind({ email: LISTED }), "ok");
-    assert.equal(await fallbacks(), 1, "logged, and not once per check");
-    assert.equal(await kind(passcode), "ok");
-    assert.equal(await fallbacks(), 2);
-    assert.equal(await kind({ email: "stranger@example.test" }), "signed-out", "not in the allowlist");
-    assert.equal(await kind({ email: LISTED }, "ADMIN", { id: other.id, slug: "other-llc" }), "signed-out", "the fallback is for the shop only");
-    assert.equal(await canSignIn(client, LISTED, allowed), true);
-    assert.equal(await canSignIn(client, "stranger@example.test", allowed), false);
+    // ---- no users: the allowlist opens nothing, by address or by passcode
+    assert.equal(await kind({ email: LISTED }, "VIEWER"), "signed-out");
+    assert.equal(await kind(passcode, "VIEWER"), "signed-out");
+    assert.equal(await canSignIn(client, LISTED), false);
+    for (const [email, via] of [[LISTED], ["", "passcode"]] as const) {
+      await signIn(email, via);
+      for (const [key] of gated) assert.equal(await call(key), "login", `no users, ${email || via}: ${key}`);
+    }
+    const { consumeMagicLink } = await import("../src/lib/auth");
+    assert.equal(await consumeMagicLink(await link(LISTED)), null, "a link for an address with no user opens nothing");
 
-    // ---- one bootstrap user only: still on, for addresses without a User row
+    // ---- platform admin without a membership: nothing
     const admin = await client.user.create({ data: { email: ADMIN, isPlatformAdmin: true } });
-    assert.equal(await bootstrapComplete(client), false);
-    assert.equal(await kind({ email: LISTED }), "ok");
-    // a User row ends the fallback for that person, and platform admin grants nothing on its own
-    assert.equal(await kind({ email: ADMIN }), "no-access");
     assert.equal(await kind({ email: ADMIN }, "VIEWER"), "no-access");
     assert.equal(await kind(passcode, "VIEWER"), "no-access");
     await signIn(ADMIN);
-    for (const [key, need] of Object.entries(SURFACE)) {
-      if (need === "public" || need === "cron") continue;
-      assert.equal(await call(key), key.endsWith("route.ts#" + key.split("#")[1]) ? "403" : "no-access", `platform admin without membership: ${key}`);
-    }
+    for (const [key] of gated) assert.equal(await call(key), api(key) ? "403" : "no-access", `platform admin without membership: ${key}`);
 
-    // ---- both bootstrap users: the fallback switches itself off
     const owner = await client.user.create({ data: { email: OWNER } });
     await client.membership.create({ data: { userId: owner.id, businessId: shop.id, role: "OWNER" } });
     await client.membership.create({ data: { userId: admin.id, businessId: shop.id, role: "ADMIN" } });
-    assert.equal(await bootstrapComplete(client), true);
-    const before = await fallbacks();
     assert.equal(await kind({ email: LISTED }, "VIEWER"), "signed-out");
-    assert.equal(await canSignIn(client, LISTED, allowed), false);
-    assert.equal(await fallbacks(), before);
+    assert.equal(await consumeMagicLink(await link(OWNER)), OWNER);
 
     // ---- members
     const viewer = await client.user.create({ data: { email: VIEWER } });
     await client.membership.create({ data: { userId: viewer.id, businessId: shop.id, role: "VIEWER" } });
     const outsider = await client.user.create({ data: { email: OUTSIDER } });
     await client.membership.create({ data: { userId: outsider.id, businessId: other.id, role: "OWNER" } });
-    assert.equal(await canSignIn(client, VIEWER, allowed), true, "a member signs in without being in ADMIN_USER_EMAILS");
+    assert.equal(await canSignIn(client, VIEWER), true, "a member signs in without being in ADMIN_USER_EMAILS");
     assert.equal(await kind({ email: VIEWER }, "VIEWER"), "ok");
     assert.equal(await kind({ email: VIEWER }, "ADMIN"), "low-role");
     assert.equal(await kind({ email: OUTSIDER }, "VIEWER"), "no-access");
@@ -226,8 +220,6 @@ async function main() {
         await client.rule.findMany({ orderBy: { id: "asc" } }),
         await client.jobRun.count(), await client.auditLog.count(), await client.monthSnapshot.count(),
       ]);
-    const gated = Object.entries(SURFACE).filter(([, need]) => need !== "public" && need !== "cron") as [string, "VIEWER" | "ADMIN"][];
-    const api = (key: string) => /route\.ts#/.test(key);
     const untouched = await snapshot();
     cookie = undefined;
     for (const [key] of gated) assert.equal(await call(key), "login", `signed out: ${key}`);
@@ -272,7 +264,7 @@ async function main() {
   } finally {
     await h.close();
   }
-  console.log(`ok  access: ${found.length} entry points; roles, fallback, passcode, cookie upgrade`);
+  console.log(`ok  access: ${found.length} entry points; roles, membership only, passcode, cookie upgrade`);
 }
 
 main().catch((e) => {

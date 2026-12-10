@@ -24,6 +24,7 @@ async function main() {
     const rows = await db.auditLog.findMany({ where: { createdAt: { gte: start }, payload: { path: ["ip"], equals: IP } }, orderBy: { createdAt: "asc" } });
     console.log("audit rows:", rows.map((r) => `${r.action} actor=${r.actor} payload=${JSON.stringify(r.payload)}`));
     assert.deepEqual(rows.map((r) => r.action), [...Array(5).fill("login_passcode_failed"), "login_passcode_locked"]);
+    assert.ok(rows.every((r) => r.businessId === null), "sign-in rows belong to no tenant");
     assert.ok(rows.every((r) => r.actor === "passcode" && JSON.stringify(r.payload) === JSON.stringify({ ip: IP })));
     assert.ok(!JSON.stringify(rows).includes(BAD) && !JSON.stringify(rows).includes(CODE), "no passcode in audit rows");
 

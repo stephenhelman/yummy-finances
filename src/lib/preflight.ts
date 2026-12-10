@@ -8,7 +8,7 @@ import { getPlaid, plaidErrorSummary } from "@/lib/plaid";
 import { buildLinkTokenRequest } from "@/lib/plaid-link";
 import { parseRedirectUri } from "@/lib/plaid-config";
 import { backfillCompletedAt } from "@/lib/rules/readiness";
-import { autoSendCheck, checkEnvVars, rulesReadinessCheck, scrub, tenantsCheck, tokenKeyCheck, type Check } from "@/lib/preflight-env";
+import { accessChecks, autoSendCheck, checkEnvVars, rulesReadinessCheck, scrub, tenantsCheck, tokenKeyCheck, type Check } from "@/lib/preflight-env";
 import { SHOP_SLUG, listTenants } from "@/lib/tenant";
 
 export type { Check };
@@ -65,6 +65,11 @@ export async function runPreflight(opts: { context: "cli" | "server"; env?: Node
           if (!tenantId) return { name: "rules: classification", status: "info", message: `no tenant "${slug}" yet` };
           return rulesReadinessCheck(await db.rule.count({ where: { businessId: tenantId, active: true } }), await backfillCompletedAt(db, tenantId));
         })),
+      );
+      out.push(
+        ...(await attempt("access: users and memberships", env, async () =>
+          accessChecks(await db.user.count({ where: { isPlatformAdmin: true } }), await db.membership.count({ where: { role: "OWNER", business: { slug: SHOP_SLUG } } })),
+        )),
       );
       out.push(...(await attempt("encryption: stored bank tokens", env, async () => plaidItemsCheck(env))));
     }
