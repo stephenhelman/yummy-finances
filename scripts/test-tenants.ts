@@ -70,11 +70,11 @@ async function main() {
   const rowsOf = (businessId: string) => client.bankTransaction.findMany({ where: { businessId }, orderBy: { plaidTransactionId: "asc" } });
   try {
     // ---- resolution
-    assert.deepEqual((await listTenants(client)).map((t) => [t.slug, t.id]), [["shop", shop.id], ["other-llc", other.id]]);
+    assert.deepEqual((await listTenants(client)).map((t) => [t.slug, t.id]), [["other-llc", other.id], ["shop", shop.id]]);
     assert.equal((await getShopTenant(client)).id, shop.id);
     assert.equal((await findShopTenant(client))!.id, shop.id);
     assert.equal((await getTenant(client, "other-llc")).id, other.id);
-    await assert.rejects(getTenant(client, "nope"), (e: unknown) => e instanceof UnknownTenantError && /shop, other-llc/.test(e.message));
+    await assert.rejects(getTenant(client, "nope"), (e: unknown) => e instanceof UnknownTenantError && /other-llc, shop/.test(e.message));
     const log = console.log;
     const said: string[] = [];
     console.log = (m: string) => void said.push(m);

@@ -171,7 +171,7 @@ async function main() {
     const pg = new PGlite();
     const dir = join(process.cwd(), "prisma/migrations");
     for (const m of readdirSync(dir).filter((d) => /^\d+_/.test(d)).sort()) await pg.exec(readFileSync(join(dir, m, "migration.sql"), "utf8"));
-    await pg.exec(`INSERT INTO "Business"(id,name,timezone,"ownerEmail","updatedAt") VALUES ('b1','t','America/Denver','o@x.com',now())`);
+    await pg.exec(`INSERT INTO "Business"(id,name,timezone,"ownerEmail","updatedAt",type,slug,"incomeSource") VALUES ('b1','t','America/Denver','o@x.com',now(),'BUSINESS','shop','POS')`);
     const ins = (id: string, env: string, inst: string | null) =>
       pg.exec(`INSERT INTO "PlaidItem"(id,"businessId","plaidItemId",environment,"accessTokenEnc","institutionId","updatedAt") VALUES ('${id}','b1','p_${id}','${env}','enc',${inst ? `'${inst}'` : "NULL"},now())`);
     await ins("x1", "sandbox", "ins_1");

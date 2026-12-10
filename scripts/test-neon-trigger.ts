@@ -11,7 +11,7 @@ async function main() {
   const db = new PrismaClient({ adapter: new PrismaNeon({ connectionString: process.env.DIRECT_URL! }) });
   try {
     await db.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe(`INSERT INTO "Business"(id,name,timezone,"ownerEmail","updatedAt") VALUES ('t1','t','UTC','o@x.com',now())`);
+      await tx.$executeRawUnsafe(`INSERT INTO "Business"(id,name,timezone,"ownerEmail","updatedAt",type,slug,"incomeSource") VALUES ('t1','t','UTC','o@x.com',now(),'BUSINESS','trigger-test','POS')`);
       await tx.$executeRawUnsafe(`INSERT INTO "MonthSnapshot"(id,"businessId",month,status,"dataJson","inputsHash","lockedAt","updatedAt") VALUES ('s1','t1','2026-01','LOCKED','{"v":1}','h',now(),now())`);
       // A failed statement aborts a Postgres transaction, so each negative check uses a savepoint.
       for (const [label, sql] of [

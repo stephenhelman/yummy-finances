@@ -37,8 +37,10 @@ function migrationSql(): string[] {
     .map((d) => readFileSync(join(dir, d, "migration.sql"), "utf8"));
 }
 
-async function seed(client: PrismaClient, o: { name: string; tag: string; createdAt: Date; cents: number }): Promise<SeededTenant> {
-  const { id } = await client.business.create({ data: { name: o.name, timezone: "America/Denver", ownerEmail: `${o.tag}@example.test`, createdAt: o.createdAt } });
+async function seed(client: PrismaClient, o: { name: string; slug: string; tag: string; createdAt: Date; cents: number }): Promise<SeededTenant> {
+  const { id } = await client.business.create({
+    data: { name: o.name, slug: o.slug, type: "BUSINESS", incomeSource: "POS", timezone: "America/Denver", ownerEmail: `${o.tag}@example.test`, createdAt: o.createdAt },
+  });
   await seedTemplate(client, id);
   const category = await client.category.findFirstOrThrow({ where: { businessId: id, treatment: "PNL_EXPENSE", archived: false, groupId: { not: null } }, orderBy: { sortOrder: "asc" } });
   const rule = await client.rule.create({
@@ -74,9 +76,9 @@ export async function tenantHarness(): Promise<Harness> {
   delete process.env.DATABASE_URL; // so nothing can fall through to a real database
   (globalThis as unknown as { prisma?: PrismaClient }).prisma = client;
 
-  // the shop is older: that is what makes it the shop
-  const shop = await seed(client, { name: "Test Shop", tag: "shop", createdAt: new Date("2025-01-01T00:00:00Z"), cents: 1_000 });
-  const other = await seed(client, { name: "Other LLC", tag: "other", createdAt: new Date("2026-01-01T00:00:00Z"), cents: 70_000 });
+  // the other tenant is OLDER on purpose: the shop is the one with the slug, not the first row
+  const shop = await seed(client, { name: "Test Shop", slug: "shop", tag: "shop", createdAt: new Date("2026-01-01T00:00:00Z"), cents: 1_000 });
+  const other = await seed(client, { name: "Other LLC", slug: "other-llc", tag: "other", createdAt: new Date("2025-01-01T00:00:00Z"), cents: 70_000 });
 
   return {
     client,

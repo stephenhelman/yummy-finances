@@ -8,7 +8,7 @@ datasource db {
 }
 
 // Conventions
-// - Every table carries businessId (tenant-ready; single tenant for now).
+// - A Business row is a tenant. Every data table carries businessId. User and Membership say who may open which tenant.
 // - Money is Int cents. Bank amounts follow Plaid: positive = money OUT.
 // - Months are "YYYY-MM" strings in the business timezone.
 
@@ -119,19 +119,74 @@ enum JobStatus {
   FAILED
 }
 
+enum TenantType {
+  BUSINESS
+  PERSONAL // in-app reports and CSV export only: no workbook, no email, no Apps Script (database check)
+}
+
+// Where a tenant's revenue comes from.
+enum IncomeSource {
+  POS // a point-of-sale connector (Clover)
+  BANK // bank inflows
+  NONE // expenses only
+}
+
+enum MembershipRole {
+  OWNER
+  ADMIN
+  VIEWER
+}
+
+model User {
+  id              String   @id @default(cuid())
+  email           String   @unique // lowercase (database check)
+  name            String?
+  // manages tenants and users only: it gives no access to any tenant's data
+  isPlatformAdmin Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  memberships Membership[]
+  plaidItems  PlaidItem[]
+}
+
+model Membership {
+  id         String         @id @default(cuid())
+  userId     String
+  user       User           @relation(fields: [userId], references: [id])
+  businessId String
+  business   Business       @relation(fields: [businessId], references: [id])
+  role       MembershipRole
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  @@unique([userId, businessId])
+  @@index([businessId])
+}
+
 model Business {
-  id                   String   @id @default(cuid())
-  name                 String
-  timezone             String
-  fiscalYearStartMonth Int      @default(1)
+  id                      String       @id @default(cuid())
+  name                    String
+  timezone                String
+  fiscalYearStartMonth    Int          @default(1)
   // false: Total Sales excludes sales tax and the Sales Tax category stays outside the P&L (cash notes show collected vs
   // remitted). true: Total Sales includes tax collected and Sales Tax is a P&L expense line. Net income is the same either way.
-  salesTaxInRevenue    Boolean  @default(false)
-  ownerEmail           String
-  ccEmail              String?
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  salesTaxInRevenue       Boolean      @default(false)
+  ownerEmail              String
+  ccEmail                 String?
+  createdAt               DateTime     @default(now())
+  updatedAt               DateTime     @updatedAt
+  type                    TenantType
+  slug                    String       @unique // in URLs and `--tenant`; lowercase-with-dashes (database check)
+  incomeSource            IncomeSource
+  reportRecipients        String[]     @default([]) // not read yet: reports still go to ownerEmail / ccEmail
+  workbookName            String? // the report workbook's name, without the year; null = no workbook. Not read yet
+  autoSend                Boolean      @default(false) // monthly jobs for this tenant; REPORTS_AUTO_SEND stays the master switch. Not read yet
+  // sales tax warning, in basis points (825 = 8.25%); null = no warning. Not read yet
+  salesTaxExpectedRateBps Int?
+  salesTaxWarnRateBps     Int?
 
+  memberships    Membership[]
   plaidItems     PlaidItem[]
   bankAccounts   BankAccount[]
   bankTxns       BankTransaction[]
@@ -153,6 +208,9 @@ model PlaidItem {
   id              String          @id @default(cuid())
   businessId      String
   business        Business        @relation(fields: [businessId], references: [id])
+  // whose bank login this is. Null until the bootstrap creates users; replaces businessId in a later step
+  ownerUserId     String?
+  ownerUser       User?           @relation(fields: [ownerUserId], references: [id], onDelete: Restrict)
   plaidItemId     String          @unique
   environment     String // "sandbox" | "production": a sandbox Item is never the real one
   accessTokenEnc  String // AES-256-GCM, see src/lib/crypto.ts
@@ -174,6 +232,7 @@ model PlaidItem {
   // create a second Item for a bank that is already connected. Postgres treats NULLs as
   // distinct, so legacy rows without an institutionId never collide (they are backfilled).
   @@unique([businessId, environment, institutionId])
+  @@index([ownerUserId])
 }
 
 model BankAccount {

@@ -5,7 +5,7 @@ import { isValidTimezone } from "../src/lib/dates";
 import { ALL_RULES } from "../src/lib/rules/all";
 import { applyCategoryChanges } from "../src/lib/rules/category-store";
 import { persistRules } from "../src/lib/rules/prisma-store";
-import { findShopTenant } from "../src/lib/tenant";
+import { SHOP_SLUG, findShopTenant } from "../src/lib/tenant";
 import { requireShopArg } from "../scripts/lib/tenant-arg";
 
 function required(name: string): string {
@@ -74,6 +74,14 @@ async function main() {
         timezone,
         ownerEmail: required("OWNER_EMAIL"),
         ccEmail: process.env.CC_EMAIL || null,
+        slug: SHOP_SLUG,
+        type: "BUSINESS",
+        incomeSource: "POS",
+        reportRecipients: [required("OWNER_EMAIL"), ...(process.env.CC_EMAIL ? [process.env.CC_EMAIL] : [])],
+        workbookName: "Yummy Finances",
+        autoSend: true,
+        salesTaxExpectedRateBps: 825,
+        salesTaxWarnRateBps: 850,
       },
     }));
     console.log(`${existing ? "Found" : "Created"} business ${b.id}`);
