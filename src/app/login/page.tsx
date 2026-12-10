@@ -18,7 +18,7 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
-  if (isDevAuthBypass()) redirect("/admin");
+  if (isDevAuthBypass()) redirect("/");
   const { sent, error, locked } = await searchParams;
   const mail = isMailConfigured();
   const passcode = passcodeStatus() === "enabled";

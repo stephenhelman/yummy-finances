@@ -30,7 +30,7 @@ async function main() {
   delete process.env.DEV_AUTH_BYPASS;
 
   const h = await tenantHarness();
-  const { client, shop } = h;
+  const { client, shop, other } = h;
   try {
     const user = async (email: string, role: "OWNER" | "ADMIN") => {
       const u = await client.user.create({ data: { email, isPlatformAdmin: role === "ADMIN" } });
@@ -40,11 +40,11 @@ async function main() {
     const owner = await user("owner@example.test", "OWNER");
     const admin = await user("admin@example.test", "ADMIN");
 
-    const { POST: exchange } = await import("../src/app/api/plaid/exchange/route");
-    const { POST: reconnect } = await import("../src/app/api/plaid/reconnect/route");
+    const { POST: exchange } = await import("../src/app/api/t/[slug]/plaid/exchange/route");
+    const { POST: reconnect } = await import("../src/app/api/t/[slug]/plaid/reconnect/route");
     const post = async (route: typeof exchange, as: { email: string }, body: object) => {
       cookie = await createSessionToken(as.email);
-      return route(new Request("http://localhost/x", { method: "POST", headers: { origin: "http://localhost" }, body: JSON.stringify(body) }));
+      return route(new Request("http://localhost/x", { method: "POST", headers: { origin: "http://localhost" }, body: JSON.stringify(body) }), { params: Promise.resolve({ slug: "shop" }) });
     };
     const ownerOf = async (id: string) => (await client.plaidItem.findUniqueOrThrow({ where: { id } })).ownerUserId;
     const claims = () => client.auditLog.count({ where: { action: "plaidItem.owner" } });
@@ -73,6 +73,11 @@ async function main() {
     assert.equal(await ownerOf(item.id), admin.id);
     assert.equal(await claims(), 1);
 
+    // the shop's URL with another tenant's bank: refused, and that bank is untouched
+    const theirs = await client.plaidItem.findFirstOrThrow({ where: { businessId: other.id } });
+    assert.notEqual((await post(reconnect, admin, { item_id: theirs.id })).status, 200);
+    assert.deepEqual(await client.plaidItem.findUniqueOrThrow({ where: { id: theirs.id } }), theirs);
+
     // a second bank, connected by the other person
     bank = "ins_two";
     assert.equal((await post(exchange, admin, { public_token: "public-3" })).status, 200);
@@ -80,7 +85,7 @@ async function main() {
   } finally {
     await h.close();
   }
-  console.log("ok  bank owner: set on connect and reconnect when empty, never replaced");
+  console.log("ok  bank owner: set on connect and reconnect when empty, never replaced, never across tenants");
 }
 
 main().catch((e) => {

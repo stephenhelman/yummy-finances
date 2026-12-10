@@ -273,14 +273,13 @@ async function main() {
     // ============ cases that need later steps
     for (const [n, what, step] of [
       [2, "the database rejects another tenant's category or group on a row (a bare foreign id passes the client today)", "10, tenant-matching constraints"],
-      [5, "a non-member gets nothing from each tenant's pages, actions, routes and CSV (shop-only version: test:access)", "8, tenant in the URL"],
       [6, "one bank login split across two tenants: add, modify, remove, pending to posted", "15, sync resolves per account"],
       [8, "crons use each tenant's recipients and workbook, and one failure doesn't stop the others", "14, per-tenant reports and crons"],
     ] as const) console.log(`pending  case ${n}: ${what} [step ${step}]`);
   } finally {
     await h.close();
   }
-  console.log("ok  tenant client: schema coverage, refusals, cases 1, 3, 4, 7, user client");
+  console.log("ok  tenant client: schema coverage, refusals, cases 1, 3, 4, 7, user client (case 5: test:access)");
 }
 
 main().catch((e) => {

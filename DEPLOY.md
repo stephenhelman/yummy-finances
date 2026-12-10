@@ -205,7 +205,7 @@ Changing the passcode does not sign out an existing passcode session; to force e
 
 ## 7. Connect the bank (this uses a real, non-recyclable Plaid Item)
 
-On `/admin/connections` the page should say **Plaid environment: production**. Then:
+On `/t/shop/connections` the page should say **Plaid environment: production**. Then:
 
 1. Click **Connect your bank** and complete Plaid Link with the owner's real credentials.
 2. Confirm the institution, accounts and status **Connected** appear.
@@ -220,7 +220,7 @@ Several banks can be connected (**Add another bank**), but only one Item per ban
 
 ## 8. First sync
 
-Click **Sync now** on `/admin/connections` and keep the page open. It runs the Plaid transaction sync, then Clover for the current month plus the two before it, and prints the counts.
+Click **Sync now** on `/t/shop/connections` and keep the page open. It runs the Plaid transaction sync, then Clover for the current month plus the two before it, and prints the counts.
 
 - First run: up to 730 days of bank history. It can take several minutes (limit 300 s). If it times out, run it again; it is idempotent and picks up where it left off.
 - "Plaid is still preparing transactions" is normal for a brand-new Item. Wait a minute and run again.
@@ -335,6 +335,17 @@ If a migration itself fails, nothing in it is applied; Prisma records it as fail
 
 ---
 
+## Tenant URLs (milestone 2)
+
+Every page of a business now lives under `/t/<slug>/…` (the shop is `/t/shop`). There is no migration, no new environment variable and nothing to change in Plaid: banks still return to `/plaid/oauth`.
+
+- **Old addresses.** `/admin` and `/admin/…` redirect permanently to `/t/shop/…`, so bookmarks and installed home-screen icons keep working. `/` opens the business last looked at.
+- **Apps Script: no new version needed.** The app writes full links into the notice text, built from `APP_URL`, and the deployed script already sends that text as it is. Check that `APP_URL` is the production address: the preflight only checks that it is well formed.
+- **Deploying.** A bank connection that is in the middle of its trip to the bank during the deploy can't be finished: start it again from Connections.
+- **Rolling back** to a deployment from before this: browsers that followed a permanent redirect remember it and will ask the old build for `/t/shop`, which it doesn't have. Open the old address with a `?x` on the end, or clear the site's data.
+
+---
+
 ## Resetting the Neon dev branch from prod
 
 Do this after prod has real data, to test against a realistic copy.
@@ -342,7 +353,7 @@ Do this after prod has real data, to test against a realistic copy.
 1. Neon console → the **dev** branch → **Reset from parent**. The connection strings normally stay the same; confirm `npm run preflight` still prints the dev host.
 2. Dev now contains **real production data**: the real Plaid Item row, real bank transactions, real Clover payments.
 3. Keep dev isolated from production secrets. Never copy prod's `ENCRYPTION_KEY`, `PLAID_SECRET` or `ALLOW_PLAID_PRODUCTION` into dev `.env`. Dev stays `PLAID_ENV=sandbox`.
-4. What dev will do with the copied bank connection is handled, not an error: the Item belongs to the `production` environment and is encrypted with prod's key, so dev ignores it. `/admin/connections` says "Ignored here: … (production)", and `npm run sync:plaid` says it cannot use it. Connect a sandbox bank (`npm run plaid:sandbox-connect`) next to it.
+4. What dev will do with the copied bank connection is handled, not an error: the Item belongs to the `production` environment and is encrypted with prod's key, so dev ignores it. `/t/shop/connections` says "Ignored here: … (production)", and `npm run sync:plaid` says it cannot use it. Connect a sandbox bank (`npm run plaid:sandbox-connect`) next to it.
 5. Apply any migrations written after the last prod deploy to dev with `npx prisma migrate dev`.
 6. If you do not want real transactions on a dev machine, wipe them on **dev only** (check the host first):
    ```sql
@@ -370,7 +381,7 @@ How it works: while `ENCRYPTION_KEY_PREVIOUS` is set, the app reads a token with
    unset CRON_SECRET
    ```
    Expected: `{"ok":true,"previousKeySet":true,"total":N,"rotated":N,"alreadyCurrent":0,"failed":0}`. Running it again is safe and should report `"rotated":0,"alreadyCurrent":N`.
-5. **Confirm everything rotated:** `failed` must be `0` and `rotated + alreadyCurrent` must equal `total`. If `failed` is not 0 (HTTP 422), **stop**: a token is unreadable with both keys. Do not remove `ENCRYPTION_KEY_PREVIOUS`; check that you pasted the correct old key, or reconnect that bank from `/admin/connections`.
+5. **Confirm everything rotated:** `failed` must be `0` and `rotated + alreadyCurrent` must equal `total`. If `failed` is not 0 (HTTP 422), **stop**: a token is unreadable with both keys. Do not remove `ENCRYPTION_KEY_PREVIOUS`; check that you pasted the correct old key, or reconnect that bank from `/t/shop/connections`.
 6. **Delete `ENCRYPTION_KEY_PREVIOUS`** in Vercel and **redeploy**.
 7. **Run the preflight again.** The rotation warnings are gone and `encryption: stored bank tokens` says **PASS** (every token decrypts with the current key). From now on a token that cannot be read with the current key is a **FAIL**.
 8. **Reset the Neon dev branch from prod** (see the next section). Dev's copies of the tokens are then encrypted with the new key, which dev does not have, so they are unreadable there. Dev keeps its own (old) key and must **not** be given the new one.

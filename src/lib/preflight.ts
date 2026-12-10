@@ -162,7 +162,7 @@ async function plaidItemsCheck(env: NodeJS.ProcessEnv): Promise<Check[]> {
   const mine = items.filter((i) => i.environment === current);
   if (mine.length) {
     const unhealthy = mine.filter((i) => i.status !== "OK").length;
-    checks.push({ name: "plaid: stored items", status: unhealthy ? "warn" : "pass", message: `${mine.length} for ${current}${unhealthy ? `, ${unhealthy} not healthy: see /admin/connections` : ", status ok"}` });
+    checks.push({ name: "plaid: stored items", status: unhealthy ? "warn" : "pass", message: `${mine.length} for ${current}${unhealthy ? `, ${unhealthy} not healthy: see the Connections page` : ", status ok"}` });
   }
   return checks;
 }

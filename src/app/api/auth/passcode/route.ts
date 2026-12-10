@@ -13,7 +13,7 @@ export async function POST(request: Request) {
   const result = await attemptPasscodeLogin(String(form.get("passcode") ?? ""), clientIp(request.headers), passcodeStore);
   if (result.ok) {
     await startPasscodeSession();
-    return NextResponse.redirect(new URL("/admin", request.url), 303);
+    return NextResponse.redirect(new URL("/", request.url), 303);
   }
   const to = result.reason === "locked" ? `/login?locked=${result.retryAfterMinutes}` : "/login?error=passcode";
   return NextResponse.redirect(new URL(to, request.url), 303);

@@ -163,6 +163,7 @@ function jobs(init: { unreviewed?: number } = {}) {
     claim: async (job: string, period: string) => { const k = `${job}:${period}`; if (done.get(k) === "OK" || done.get(k) === "RUNNING") return false; done.set(k, "RUNNING"); return true; },
     finish: async (job: string, period: string, error?: string) => { done.set(`${job}:${period}`, error ? "FAILED" : "OK"); },
     notify: async (subject: string, body: string) => { notices.push({ subject, body }); },
+    link: (sub: string) => `https://app.example.test/t/shop${sub}`,
   };
   const nudge: NudgeDeps = { ...base, unreviewed: async () => init.unreviewed ?? 0 };
   return { base, nudge, done, notices };
@@ -176,6 +177,7 @@ function jobs(init: { unreviewed?: number } = {}) {
   assert.deepEqual(await reviewNudge(j.nudge, ON), { status: "sent", month: "2026-09", count: 12 });
   assert.match(j.notices[0].subject, /12 transactions to review before the September report/);
   assert.match(j.notices[0].body, /12 bank transactions from September 2026/);
+  assert.match(j.notices[0].body, /\nhttps:\/\/app\.example\.test\/t\/shop\/review\?month=2026-09$/, "a full link into the tenant");
   assert.deepEqual(await reviewNudge(j.nudge, ON), { status: "already_done", month: "2026-09" }, "once per month");
   assert.equal(j.notices.length, 1);
   const none = jobs({ unreviewed: 0 });

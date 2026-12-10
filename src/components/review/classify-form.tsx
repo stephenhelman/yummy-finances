@@ -1,4 +1,4 @@
-import { classifyAction } from "@/app/admin/review/actions";
+import { classifyAction } from "@/app/t/[slug]/review/actions";
 import { pickableGroups, quickPicks, type CategoryOption } from "@/lib/review/choices";
 import type { TxnView } from "@/lib/review/view";
 import { extractZelleCounterparty } from "@/lib/rules/zelle";
@@ -14,12 +14,12 @@ function alwaysTarget(txn: TxnView): string {
  * quick picks are configurable (Rules → Categories). One form: each button posts its category, and the "Always" checkbox
  * rides along, so it must be set before tapping a choice.
  */
-export function ClassifyForm({ txn, categories, returnTo }: { txn: TxnView; categories: CategoryOption[]; returnTo: string }) {
+export function ClassifyForm({ slug, txn, categories, returnTo }: { slug: string; txn: TxnView; categories: CategoryOption[]; returnTo: string }) {
   const picks = quickPicks(categories, txn.amountCents);
   const groups = pickableGroups(categories, txn.amountCents);
 
   return (
-    <form action={classifyAction} className="stack">
+    <form action={classifyAction.bind(null, slug)} className="stack">
       <input type="hidden" name="txnId" value={txn.id} />
       <input type="hidden" name="returnTo" value={returnTo} />
 

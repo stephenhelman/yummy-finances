@@ -20,7 +20,7 @@ async function main() {
     await client.sandboxItemResetLogin({ access_token: unlockItemToken(item, env) });
     console.log(`Sandbox Item ${item.id} (${item.institutionName ?? "bank"}) is now in ITEM_LOGIN_REQUIRED at Plaid.`);
   }
-  console.log('Open /admin/connect-bank and click "Check connection" to see the status flip, then use "Reconnect bank".');
+  console.log('Open /t/shop/connections and click "Check connection" to see the status flip, then use "Reconnect bank".');
 }
 
 main()

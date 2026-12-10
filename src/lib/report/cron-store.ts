@@ -1,13 +1,14 @@
 import { callAppsScript } from "@/lib/apps-script";
 import { db } from "@/lib/db";
 import { claimPeriodJob, finishPeriodJob } from "@/lib/jobs";
+import { appUrl, tenantPath } from "@/lib/paths";
 import { prismaCloseDeps } from "@/lib/report/close-store";
 import type { CloseCronDeps, NudgeDeps } from "@/lib/report/cron-jobs";
 import { loadTxnViews } from "@/lib/review/queries";
 import { reviewQueue } from "@/lib/review/view";
 import { claimSyncLock, releaseSyncLock, runManualSync } from "@/lib/sync-now";
 
-type Business = { id: string; name: string; timezone: string; salesTaxInRevenue: boolean; ownerEmail: string; ccEmail: string | null };
+type Business = { id: string; slug: string; name: string; timezone: string; salesTaxInRevenue: boolean; ownerEmail: string; ccEmail: string | null };
 
 const recipients = (b: Business) => [...new Set([b.ownerEmail, b.ccEmail].filter((e): e is string => !!e))];
 
@@ -18,6 +19,7 @@ function base(business: Business) {
     claim: (job: string, period: string) => claimPeriodJob(business.id, job, period),
     finish: (job: string, period: string, error?: string) => finishPeriodJob(business.id, job, period, error),
     notify: (subject: string, body: string) => callAppsScript({ type: "notice", to: recipients(business), subject, body }),
+    link: (sub: string) => appUrl(tenantPath(business.slug, sub)),
   };
 }
 

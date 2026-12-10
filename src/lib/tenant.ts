@@ -26,6 +26,11 @@ export async function getTenant(client: Client, slug: string): Promise<Tenant> {
   return hit;
 }
 
+/** The tenant a URL names, or null. */
+export async function findTenant(client: Client, slug: string): Promise<Tenant | null> {
+  return client.business.findUnique({ where: { slug } });
+}
+
 /** The shop, or null on a database that has not been seeded. */
 export async function findShopTenant(client: Client): Promise<Tenant | null> {
   return client.business.findUnique({ where: { slug: SHOP_SLUG } });

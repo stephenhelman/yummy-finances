@@ -12,10 +12,12 @@ export async function classificationIsReady(businessId: string): Promise<boolean
   }
 }
 
-/** Only same-site admin paths: stops a forged returnTo from bouncing the browser elsewhere. */
-export function safeReturnTo(value: unknown, fallback: string): string {
+/** Only paths under `base` (this tenant's pages): stops a forged returnTo from bouncing the browser elsewhere. */
+export function safeReturnTo(value: unknown, base: string, fallback: string): string {
   const s = typeof value === "string" ? value : "";
-  return /^\/admin(\/|\?|$)/.test(s) && !s.startsWith("//") && !s.includes("\\") ? s : fallback;
+  if (!s.startsWith("/") || s.includes("\\")) return fallback;
+  const path = new URL(s, "http://x").pathname; // resolves "..", so it can't climb out of base
+  return path === base || path.startsWith(`${base}/`) ? s : fallback;
 }
 
 /** returnTo with a one-shot message, replacing any earlier one. */

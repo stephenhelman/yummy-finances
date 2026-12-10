@@ -4,7 +4,10 @@
 
 const KEY = "yf_plaid_link";
 
-export type StoredLink = { token: string; mode: "connect" } | { token: string; mode: "reconnect"; itemId: string };
+// The tenant's slug (and for a reconnect the Item) travel with the token: the bank returns to one global URL.
+export type StoredLink = { token: string; slug: string } & ({ mode: "connect" } | { mode: "reconnect"; itemId: string });
+
+const SLUG = /^[a-z0-9-]+$/; // it goes into a URL path
 
 export function saveLink(link: StoredLink): void {
   try {
@@ -26,11 +29,11 @@ export function readRawLink(): string | null {
 export function parseLink(raw: string | null | undefined): StoredLink | null {
   if (!raw) return null;
   try {
-    const v = JSON.parse(raw) as { token?: unknown; mode?: unknown; itemId?: unknown };
-    if (typeof v.token !== "string") return null;
-    if (v.mode === "connect") return { token: v.token, mode: "connect" };
+    const v = JSON.parse(raw) as { token?: unknown; slug?: unknown; mode?: unknown; itemId?: unknown };
+    if (typeof v.token !== "string" || typeof v.slug !== "string" || !SLUG.test(v.slug)) return null;
+    if (v.mode === "connect") return { token: v.token, slug: v.slug, mode: "connect" };
     // A reconnect must say which bank it is for.
-    if (v.mode === "reconnect" && typeof v.itemId === "string" && v.itemId) return { token: v.token, mode: "reconnect", itemId: v.itemId };
+    if (v.mode === "reconnect" && typeof v.itemId === "string" && v.itemId) return { token: v.token, slug: v.slug, mode: "reconnect", itemId: v.itemId };
   } catch {
     /* fall through */
   }

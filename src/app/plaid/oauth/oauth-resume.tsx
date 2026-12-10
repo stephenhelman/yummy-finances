@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { useRouter } from "next/navigation";
 import { usePlaidLink } from "react-plaid-link";
 import { clearLink, parseLink, readRawLink } from "@/components/plaid-storage";
+import { tenantApiPath, tenantPath } from "@/lib/paths";
 
 type Outcome = null | "saving" | "cancelled" | "failed" | "duplicate" | "busy";
 
@@ -24,22 +25,24 @@ export function OAuthResume() {
   const stored = parseLink(raw);
   const [outcome, setOutcome] = useState<Outcome>(null);
   const opened = useRef(false);
+  const [slugUsed, setSlugUsed] = useState<string | null>(null); // kept after the saved link is cleared
 
   const onSuccess = useCallback(
     async (publicToken: string | null, metadata?: { institution?: { institution_id?: string } | null }) => {
       if (!stored) return;
+      setSlugUsed(stored.slug);
       setOutcome("saving");
       const json = (body: unknown) => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       // Connect exchanges the public token; reconnect (update mode) has nothing to exchange.
       const r =
         stored.mode === "connect"
           ? publicToken
-            ? await fetch("/api/plaid/exchange", json({ public_token: publicToken, institution_id: metadata?.institution?.institution_id }))
+            ? await fetch(tenantApiPath(stored.slug, "/plaid/exchange"), json({ public_token: publicToken, institution_id: metadata?.institution?.institution_id }))
             : null
-          : await fetch("/api/plaid/reconnect", json({ item_id: stored.itemId }));
+          : await fetch(tenantApiPath(stored.slug, "/plaid/reconnect"), json({ item_id: stored.itemId }));
       clearLink();
       if (r?.ok) {
-        router.replace("/admin/connections");
+        router.replace(tenantPath(stored.slug, "/connections"));
         return;
       }
       const err = ((await r?.json().catch(() => null)) as { error?: string } | null)?.error;
@@ -55,8 +58,9 @@ export function OAuthResume() {
     onExit: () => {
       // Plaid's hook also calls this when its handler is torn down without Link ever opening.
       if (!opened.current) return;
+      if (stored) setSlugUsed(stored.slug);
       clearLink();
-      if (stored?.mode === "connect") void fetch("/api/plaid/link-token", { method: "DELETE" }).catch(() => undefined); // free the in-flight slot
+      if (stored?.mode === "connect") void fetch(tenantApiPath(stored.slug, "/plaid/link-token"), { method: "DELETE" }).catch(() => undefined); // free the in-flight slot
       setOutcome((o) => (o === "saving" ? o : "cancelled"));
     },
   });
@@ -94,11 +98,12 @@ export function OAuthResume() {
     failed: { title: "Couldn't save the connection", body: "The bank approved it, but saving failed. Nothing was changed. Try again from Connections." },
   } as const;
   const m = messages[outcome ?? "missing"];
+  const backTo = slugUsed ? tenantPath(slugUsed, "/connections") : "/"; // without a saved link, "/" finds the tenant
   return (
     <section className="card" role="alert">
       <h1>{m.title}</h1>
       <p>{m.body}</p>
-      <a className="btn btn-primary" href="/admin/connections">Back to Connections</a>
+      <a className="btn btn-primary" href={backTo}>{slugUsed ? "Back to Connections" : "Back to the app"}</a>
     </section>
   );
 }

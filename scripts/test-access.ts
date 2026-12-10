@@ -1,6 +1,7 @@
 // Membership and roles, against a throwaway database built from the real migrations. Every page, server action and route
 // handler under src/app is listed below with the access it needs; one that isn't listed fails this test, and each listed one
-// is called for real to prove it refuses who it should.
+// is called for real to prove it refuses who it should. Everything under t/[slug] takes the tenant from the URL (actions:
+// the slug bound into the form), and answers a non-member exactly as it answers a tenant that does not exist: 404.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -24,52 +25,52 @@ const load = loader._load;
 loader._load = (request, ...rest) =>
   request === "next/headers" ? { cookies: async () => jar } : request === "next/cache" ? { revalidatePath: () => {} } : load(request, ...rest);
 
-// "public": no session needed. "cron": CRON_SECRET only. Otherwise the lowest role that may use it.
-type Need = "public" | "cron" | Extract<MembershipRole, "VIEWER" | "ADMIN">;
+// "public": no session needed. "cron": CRON_SECRET only. "signed-in": any user, no tenant. Otherwise the lowest role of the
+// tenant in the URL that may use it.
+type Need = "public" | "cron" | "signed-in" | Extract<MembershipRole, "VIEWER" | "ADMIN">;
 
 const SURFACE: Record<string, Need> = {
-  "page.tsx": "public",
+  "page.tsx": "signed-in", // "/": on to one of the person's tenants
   "login/page.tsx": "public",
   "login/page.tsx#sendLink": "public",
   "auth/verify/page.tsx": "public",
   "no-access/page.tsx": "public",
-  "admin/connect-bank/page.tsx": "public", // only redirects
-  "admin/layout.tsx": "VIEWER",
-  "admin/page.tsx": "VIEWER",
-  "admin/connections/page.tsx": "VIEWER",
-  "admin/transactions/page.tsx": "VIEWER",
-  "admin/review/page.tsx": "VIEWER",
-  "admin/rules/page.tsx": "VIEWER",
-  "admin/reports/page.tsx": "VIEWER",
-  "admin/reports/[month]/page.tsx": "VIEWER",
-  "admin/reports/year/page.tsx": "VIEWER",
-  "admin/reports/year/csv/route.ts#GET": "VIEWER",
-  "admin/reports/[month]/lock/page.tsx": "ADMIN",
-  "admin/reports/file-past/page.tsx": "ADMIN",
-  "plaid/oauth/page.tsx": "ADMIN",
-  "admin/connections/actions.ts#setAccountIncluded": "ADMIN",
-  "admin/reports/actions.ts#setSalesTaxInRevenueAction": "ADMIN",
-  "admin/reports/close-actions.ts#lockAndSendAction": "ADMIN",
-  "admin/reports/close-actions.ts#resendAction": "ADMIN",
-  "admin/reports/close-actions.ts#sendTestAction": "ADMIN",
-  "admin/reports/close-actions.ts#fileMonthsAction": "ADMIN",
-  "admin/review/actions.ts#classifyAction": "ADMIN",
-  "admin/review/actions.ts#undoAction": "ADMIN",
-  "admin/rules/actions.ts#confirmRuleAction": "ADMIN",
-  "admin/rules/actions.ts#changeRuleAction": "ADMIN",
-  "admin/rules/actions.ts#setRuleActiveAction": "ADMIN",
-  "admin/rules/actions.ts#labelRecipientAction": "ADMIN",
+  "plaid/oauth/page.tsx": "signed-in", // the bank returns here; the API routes it calls check the tenant
+  "t/[slug]/layout.tsx": "VIEWER",
+  "t/[slug]/page.tsx": "VIEWER",
+  "t/[slug]/connections/page.tsx": "VIEWER",
+  "t/[slug]/transactions/page.tsx": "VIEWER",
+  "t/[slug]/review/page.tsx": "VIEWER",
+  "t/[slug]/rules/page.tsx": "VIEWER",
+  "t/[slug]/reports/page.tsx": "VIEWER",
+  "t/[slug]/reports/[month]/page.tsx": "VIEWER",
+  "t/[slug]/reports/year/page.tsx": "VIEWER",
+  "t/[slug]/reports/year/csv/route.ts#GET": "VIEWER",
+  "t/[slug]/reports/[month]/lock/page.tsx": "ADMIN",
+  "t/[slug]/reports/file-past/page.tsx": "ADMIN",
+  "t/[slug]/connections/actions.ts#setAccountIncluded": "ADMIN",
+  "t/[slug]/reports/actions.ts#setSalesTaxInRevenueAction": "ADMIN",
+  "t/[slug]/reports/close-actions.ts#lockAndSendAction": "ADMIN",
+  "t/[slug]/reports/close-actions.ts#resendAction": "ADMIN",
+  "t/[slug]/reports/close-actions.ts#sendTestAction": "ADMIN",
+  "t/[slug]/reports/close-actions.ts#fileMonthsAction": "ADMIN",
+  "t/[slug]/review/actions.ts#classifyAction": "ADMIN",
+  "t/[slug]/review/actions.ts#undoAction": "ADMIN",
+  "t/[slug]/rules/actions.ts#confirmRuleAction": "ADMIN",
+  "t/[slug]/rules/actions.ts#changeRuleAction": "ADMIN",
+  "t/[slug]/rules/actions.ts#setRuleActiveAction": "ADMIN",
+  "t/[slug]/rules/actions.ts#labelRecipientAction": "ADMIN",
   ...Object.fromEntries(
     ["addCategory", "renameCategory", "moveCategory", "reorderCategory", "showWhenZero", "quickPick", "archiveCategory", "restoreCategory", "mergeCategory", "addGroup", "renameGroup", "reorderGroup"]
-      .map((n) => [`admin/rules/category-actions.ts#${n}Action`, "ADMIN" as const]),
+      .map((n) => [`t/[slug]/rules/category-actions.ts#${n}Action`, "ADMIN" as const]),
   ),
-  "api/plaid/exchange/route.ts#POST": "ADMIN",
-  "api/plaid/health/route.ts#POST": "ADMIN",
-  "api/plaid/link-token/route.ts#POST": "ADMIN",
-  "api/plaid/link-token/route.ts#DELETE": "ADMIN",
-  "api/plaid/link-token/update/route.ts#POST": "ADMIN",
-  "api/plaid/reconnect/route.ts#POST": "ADMIN",
-  "api/sync-now/route.ts#POST": "ADMIN",
+  "api/t/[slug]/plaid/exchange/route.ts#POST": "ADMIN",
+  "api/t/[slug]/plaid/health/route.ts#POST": "ADMIN",
+  "api/t/[slug]/plaid/link-token/route.ts#POST": "ADMIN",
+  "api/t/[slug]/plaid/link-token/route.ts#DELETE": "ADMIN",
+  "api/t/[slug]/plaid/link-token/update/route.ts#POST": "ADMIN",
+  "api/t/[slug]/plaid/reconnect/route.ts#POST": "ADMIN",
+  "api/t/[slug]/sync-now/route.ts#POST": "ADMIN",
   "api/auth/logout/route.ts#POST": "public",
   "api/auth/passcode/route.ts#POST": "public",
   "api/auth/verify/route.ts#POST": "public",
@@ -108,29 +109,31 @@ function entryPoints(dir = APP): string[] {
   });
 }
 
-type Outcome = "login" | "no-access" | "read-only" | "403" | "through";
+type Outcome = "login" | "no-access" | "read-only" | "403" | "404" | "through";
 
-/** Calls an entry point with the current cookie and says whether the gate stopped it. */
-async function call(key: string): Promise<Outcome> {
+/** Calls an entry point for a tenant's URL with the current cookie and says whether the gate stopped it. */
+async function call(key: string, slug = "shop"): Promise<Outcome> {
   const [file, name] = key.split("#");
   const mod = (await import(`../src/app/${file}`)) as Record<string, (...args: unknown[]) => Promise<unknown>>;
   try {
     if (file.endsWith("route.ts")) {
       const method = name!;
-      const res = (await mod[method](new Request("http://localhost/x", { method, headers: { origin: "http://localhost" }, ...(method === "GET" ? {} : { body: "{}" }) }))) as Response;
-      return res.status === 403 && ((await res.json()) as { error: string }).error === "forbidden" ? "403" : "through";
+      const res = (await mod[method](new Request("http://localhost/x", { method, headers: { origin: "http://localhost" }, ...(method === "GET" ? {} : { body: "{}" }) }), { params: Promise.resolve({ slug }) })) as Response;
+      if (res.status === 403 && ((await res.clone().json()) as { error: string }).error === "forbidden") return "403";
+      return res.status === 404 && ((await res.clone().json()) as { error: string }).error === "not_found" ? "404" : "through";
     }
     if (name) {
       const form = new FormData();
       form.set("value", "1");
       form.set("month", "2026-03");
-      await mod[name](form);
+      await (file.startsWith("t/") ? mod[name](slug, form) : mod[name](form));
     } else {
-      await mod.default({ children: null, params: Promise.resolve({ month: "2026-03" }), searchParams: Promise.resolve({}) });
+      await mod.default({ children: null, params: Promise.resolve({ slug, month: "2026-03" }), searchParams: Promise.resolve({}) });
     }
     return "through";
   } catch (e) {
     const digest = (e as { digest?: string }).digest ?? "";
+    if (digest === "NEXT_HTTP_ERROR_FALLBACK;404") return "404";
     if (!digest.startsWith("NEXT_REDIRECT")) return "through"; // it got past the gate and failed on the empty request
     const to = digest.split(";")[2];
     return to === "/login" ? "login" : to === "/no-access" ? "no-access" : to === "/no-access?reason=role" ? "read-only" : "through";
@@ -161,7 +164,8 @@ async function main() {
   const kind = async (...args: Parameters<typeof access>) => (await access(...args)).kind;
   const passcode: Who = { email: "", via: "passcode" };
   const signIn = async (email: string, via?: "passcode") => void (cookie = await createSessionToken(email, Date.now(), via));
-  const gated = Object.entries(SURFACE).filter(([, need]) => need !== "public" && need !== "cron") as [string, "VIEWER" | "ADMIN"][];
+  const gated = Object.entries(SURFACE).filter(([, need]) => need === "VIEWER" || need === "ADMIN") as [string, "VIEWER" | "ADMIN"][];
+  const signedIn = Object.keys(SURFACE).filter((k) => SURFACE[k] === "signed-in");
   const api = (key: string) => /route\.ts#/.test(key);
 
   /** A sign-in link's token, as requestMagicLink stores it: under no tenant. */
@@ -178,7 +182,7 @@ async function main() {
     assert.equal(await canSignIn(client, LISTED), false);
     for (const [email, via] of [[LISTED], ["", "passcode"]] as const) {
       await signIn(email, via);
-      for (const [key] of gated) assert.equal(await call(key), "login", `no users, ${email || via}: ${key}`);
+      for (const key of [...gated.map(([k]) => k), ...signedIn]) assert.equal(await call(key), "login", `no users, ${email || via}: ${key}`);
     }
     const { consumeMagicLink } = await import("../src/lib/auth");
     assert.equal(await consumeMagicLink(await link(LISTED)), null, "a link for an address with no user opens nothing");
@@ -188,7 +192,7 @@ async function main() {
     assert.equal(await kind({ email: ADMIN }, "VIEWER"), "no-access");
     assert.equal(await kind(passcode, "VIEWER"), "no-access");
     await signIn(ADMIN);
-    for (const [key] of gated) assert.equal(await call(key), api(key) ? "403" : "no-access", `platform admin without membership: ${key}`);
+    for (const [key] of gated) assert.equal(await call(key), "404", `platform admin without membership: ${key}`);
 
     const owner = await client.user.create({ data: { email: OWNER } });
     await client.membership.create({ data: { userId: owner.id, businessId: shop.id, role: "OWNER" } });
@@ -222,10 +226,16 @@ async function main() {
       ]);
     const untouched = await snapshot();
     cookie = undefined;
-    for (const [key] of gated) assert.equal(await call(key), "login", `signed out: ${key}`);
+    for (const key of [...gated.map(([k]) => k), ...signedIn]) assert.equal(await call(key), "login", `signed out: ${key}`);
+    // a signed-out visitor learns nothing from the answer: a real tenant and a made-up one look the same
+    for (const [key] of gated) assert.equal(await call(key, "no-such-tenant"), "login", `signed out, no such tenant: ${key}`);
+    // not a member (isolation case 5): 404 everywhere, the same answer as for a tenant that does not exist
     await signIn(OUTSIDER);
-    for (const [key] of gated) assert.equal(await call(key), api(key) ? "403" : "no-access", `not a member: ${key}`);
+    for (const [key] of gated) assert.equal(await call(key), "404", `not a member: ${key}`);
+    for (const [key] of gated) assert.equal(await call(key, "no-such-tenant"), "404", `no such tenant: ${key}`);
     await signIn(VIEWER);
+    for (const [key] of gated) assert.equal(await call(key, "other-llc"), "404", `a member of another tenant: ${key}`);
+    for (const key of signedIn) assert.equal(await call(key), "through", `signed in: ${key}`);
     for (const [key, need] of gated) assert.equal(await call(key), need === "VIEWER" ? "through" : api(key) ? "403" : "read-only", `viewer: ${key}`);
     assert.equal(await snapshot(), untouched, "a refused request wrote something");
     for (const [email, via] of [[ADMIN], [OWNER], ["", "passcode"]] as const) {
@@ -250,7 +260,7 @@ async function main() {
 
       // in an action or route handler, requireMember does it
       cookie = await createSessionToken(email, issued, via);
-      assert.equal(await call("admin/reports/year/csv/route.ts#GET"), "through");
+      assert.equal(await call("t/[slug]/reports/year/csv/route.ts#GET"), "through");
       const after = (await verifySessionToken(cookie))!;
       assert.equal(after.uid, user.id);
       assert.ok(Math.abs(after.exp - old.exp) <= 1, "expiry unchanged");
@@ -258,13 +268,13 @@ async function main() {
       // on a page, the proxy does it
       const { proxy } = await import("../src/proxy");
       const { NextRequest } = await import("next/server");
-      const res = await proxy(new NextRequest("http://localhost/admin", { headers: { cookie: `${SESSION_COOKIE}=${await createSessionToken(email, issued, via)}` } }));
+      const res = await proxy(new NextRequest("http://localhost/t/shop", { headers: { cookie: `${SESSION_COOKIE}=${await createSessionToken(email, issued, via)}` } }));
       assert.equal((await verifySessionToken(res.cookies.get(SESSION_COOKIE)?.value))?.uid, user.id);
     }
   } finally {
     await h.close();
   }
-  console.log(`ok  access: ${found.length} entry points; roles, membership only, passcode, cookie upgrade`);
+  console.log(`ok  access: ${found.length} entry points; roles, membership only, 404 for non-members, passcode, cookie upgrade`);
 }
 
 main().catch((e) => {

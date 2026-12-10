@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import type { MembershipRole } from "@/generated/prisma/client";
 import { canSignIn, platformAdmin, resolveAccess, sessionUser, upgradedSession, type Access, type Member } from "@/lib/access";
 import { db } from "@/lib/db";
@@ -8,6 +8,7 @@ import { isDevAuthBypass } from "@/lib/dev-auth";
 import { isMailConfigured } from "@/lib/apps-script";
 import { sendLoginEmail } from "@/lib/email";
 import { passcodeStatus } from "@/lib/passcode";
+import { appUrl } from "@/lib/paths";
 import {
   SESSION_COOKIE,
   SESSION_TTL_SECONDS,
@@ -47,8 +48,7 @@ export async function requestMagicLink(rawEmail: string): Promise<void> {
     },
   });
 
-  const base = process.env.APP_URL ?? "http://localhost:3000";
-  const link = `${base}/auth/verify?token=${token}`;
+  const link = appUrl(`/auth/verify?token=${token}`);
   await sendLoginEmail({ to: email, link, expiresMinutes: TOKEN_TTL_MS / 60_000 });
 }
 
@@ -114,19 +114,31 @@ async function bypassAccess(tenant: Tenant, minRole: MembershipRole): Promise<Ac
 /**
  * The authoritative check for every page and server action (the proxy is only an optimistic redirect): signed in, a member of
  * `tenant`, with at least `minRole`. VIEWER reads; every write asks for ADMIN. `actor` is what to record in the audit log:
- * the email, or "passcode". Route handlers use requireMemberApi.
+ * the email, or "passcode". Route handlers use requireMemberApi. Web requests go through src/lib/request-tenant.ts, which
+ * takes the tenant from the URL.
  */
 export async function requireMember(tenant: Tenant, minRole: MembershipRole): Promise<Member> {
   const access = await currentAccess(tenant, minRole);
   if (access.kind === "ok") return access.member;
   if (access.kind === "signed-out") redirect("/login");
-  redirect(access.kind === "low-role" ? "/no-access?reason=role" : "/no-access");
+  if (access.kind === "low-role") redirect("/no-access?reason=role"); // a member, so saying more gives nothing away
+  notFound(); // not a member: indistinguishable from a tenant that does not exist
 }
 
-/** The same for an API route: a signed-in person who isn't allowed gets a 403 instead of a page. */
+/** The same for an API route: a Response instead of a page, 403 for a low role and 404 for a non-member. */
 export async function requireMemberApi(tenant: Tenant, minRole: MembershipRole): Promise<Member | Response> {
   const access = await currentAccess(tenant, minRole);
   if (access.kind === "ok") return access.member;
   if (access.kind === "signed-out") redirect("/login");
-  return Response.json({ error: "forbidden" }, { status: 403 });
+  return access.kind === "low-role" ? Response.json({ error: "forbidden" }, { status: 403 }) : Response.json({ error: "not_found" }, { status: 404 });
+}
+
+/** The signed-in user, for the pages that belong to no tenant ("/", /plaid/oauth). Signed out goes to /login. */
+export async function requireSignedIn(): Promise<{ userId: string | null }> {
+  if (isDevAuthBypass()) return { userId: (await platformAdmin(db))?.id ?? null };
+  const session = await verifySessionToken((await cookies()).get(SESSION_COOKIE)?.value);
+  if (!session || (session.via === "passcode" && passcodeStatus() !== "enabled")) redirect("/login");
+  const user = await sessionUser(db, session);
+  if (!user) redirect("/login");
+  return { userId: user.id };
 }

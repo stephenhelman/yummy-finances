@@ -35,7 +35,7 @@ async function syncOne(businessId: string, itemId: string, env: string) {
   console.log(`Item: ${fresh.institutionName ?? "bank"} (${env})  status=${r.itemStatus}${fresh.lastErrorCode ? `  error=${fresh.lastErrorCode}` : ""}`);
 
   if (r.outcome === "skipped") {
-    console.log(r.message ? `SKIPPED: ${r.message}` : `SKIPPED: Item is ${r.itemStatus}${r.errorCode ? ` (${r.errorCode})` : ""}. Reconnect on /admin/connect-bank, then sync again.`);
+    console.log(r.message ? `SKIPPED: ${r.message}` : `SKIPPED: Item is ${r.itemStatus}${r.errorCode ? ` (${r.errorCode})` : ""}. Reconnect on the Connections page, then sync again.`);
     return;
   }
   if (r.outcome === "not_ready") {

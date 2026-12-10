@@ -18,6 +18,8 @@ export type JobDeps = {
   finish(job: string, period: string, error?: string): Promise<void>;
   /** Plain-text notice to the owner (and cc). */
   notify(subject: string, body: string): Promise<void>;
+  /** A full URL to one of this tenant's pages, for the notice text. */
+  link(sub: string): string;
 };
 
 export type NudgeDeps = JobDeps & { unreviewed(month: string): Promise<number> };
@@ -35,7 +37,7 @@ export async function reviewNudge(deps: NudgeDeps, env: Record<string, string | 
     }
     await deps.notify(
       `${count} transaction${count === 1 ? "" : "s"} to review before the ${monthLabel(month)} report`,
-      `${count} bank transaction${count === 1 ? " from" : "s from"} ${monthLabel(month, true)} still need${count === 1 ? "s" : ""} a category.\n\nThe ${monthLabel(month)} report is built and sent on the 5th. Anything still unreviewed then is left out of Net Income, so the report won't be locked automatically.\n\nOpen Review in Yummy Finances and clear them when you have a few minutes.`,
+      `${count} bank transaction${count === 1 ? " from" : "s from"} ${monthLabel(month, true)} still need${count === 1 ? "s" : ""} a category.\n\nThe ${monthLabel(month)} report is built and sent on the 5th. Anything still unreviewed then is left out of Net Income, so the report won't be locked automatically.\n\nClear them when you have a few minutes:\n${deps.link(`/review?month=${month}`)}`,
     );
     await deps.finish("review-nudge", month);
     return { status: "sent", month, count };
@@ -61,7 +63,7 @@ export async function monthlyClose(deps: CloseCronDeps, env: Record<string, stri
   const name = monthLabel(month, true);
   const fail = async (status: CloseCronResult["status"], why: string, notice: string): Promise<CloseCronResult> => {
     await deps.finish("monthly-close", month, why);
-    await deps.notify(`${monthLabel(month)} report was not sent`, `${notice}\n\nNothing was locked or sent for ${name} by the automatic job. Open Reports in Yummy Finances to look at it, fix what's flagged and press Lock & send, or send a test report first.`).catch(() => undefined);
+    await deps.notify(`${monthLabel(month)} report was not sent`, `${notice}\n\nNothing was locked or sent for ${name} by the automatic job. Look at it, fix what's flagged and press Lock & send, or send a test report first:\n${deps.link(`/reports/${month}`)}`).catch(() => undefined);
     return { status, month };
   };
   try {

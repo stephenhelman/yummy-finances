@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { ConnectButton } from "@/app/admin/connections/connect-button";
+import { ConnectButton } from "@/app/t/[slug]/connections/connect-button";
 import { bankNeedsAttention, checkClover, hasSales, type BankCardState, type BankSummary, type ReviewCardData } from "@/lib/dashboard";
 import { LOCAL_SALES_TAX_RATE_LABEL, formatDateTime, monthLabel, percent } from "@/lib/format";
 import { formatCents } from "@/lib/money";
+import { tenantPath } from "@/lib/paths";
 import type { RevenueResult } from "@/lib/revenue";
 
 export function CloverCardSkeleton() {
@@ -30,7 +31,7 @@ export async function CloverCard({ lastSyncedAt, timezone }: { lastSyncedAt: Dat
   );
 }
 
-export function BankCard({ bank, timezone }: { bank: BankCardState; timezone: string }) {
+export function BankCard({ slug, bank, timezone }: { slug: string; bank: BankCardState; timezone: string }) {
   const banks = bank.kind === "banks" ? bank.banks : [];
   const attention = banks.filter(bankNeedsAttention).length;
   return (
@@ -49,7 +50,7 @@ export function BankCard({ bank, timezone }: { bank: BankCardState; timezone: st
       {bank.kind === "none" ? (
         <>
           <p>Connect the business bank account so expenses can be pulled in automatically.</p>
-          <Link href="/admin/connections" className="btn btn-primary">Connect your bank</Link>
+          <Link href={tenantPath(slug, "/connections")} className="btn btn-primary">Connect your bank</Link>
         </>
       ) : null}
 
@@ -61,19 +62,19 @@ export function BankCard({ bank, timezone }: { bank: BankCardState; timezone: st
             {bank.banks.map((b) => (
               <li key={b.itemId}>
                 <div className="grow stack">
-                  <BankLine bank={b} timezone={timezone} />
+                  <BankLine slug={slug} bank={b} timezone={timezone} />
                 </div>
               </li>
             ))}
           </ul>
-          <p className="small"><Link href="/admin/connections">{banks.length > 1 ? "Manage banks" : "Manage or add a bank"}</Link></p>
+          <p className="small"><Link href={tenantPath(slug, "/connections")}>{banks.length > 1 ? "Manage banks" : "Manage or add a bank"}</Link></p>
         </>
       ) : null}
     </section>
   );
 }
 
-function BankLine({ bank, timezone }: { bank: BankSummary; timezone: string }) {
+function BankLine({ slug, bank, timezone }: { slug: string; bank: BankSummary; timezone: string }) {
   const name = bank.institution ?? "Your bank";
   if (bank.kind === "unusable") {
     return (
@@ -93,20 +94,20 @@ function BankLine({ bank, timezone }: { bank: BankSummary; timezone: string }) {
         <div className="alert alert-warn" role="alert">
           <strong>{name} needs you to sign in again</strong>
           <p>New transactions from this bank are paused until you reconnect. It takes about a minute.</p>
-          <ConnectButton mode="reconnect" itemId={bank.itemId} label={`Reconnect ${name}`} />
+          <ConnectButton slug={slug} mode="reconnect" itemId={bank.itemId} label={`Reconnect ${name}`} />
         </div>
       ) : null}
       {bank.status === "PENDING_EXPIRATION" ? (
         <div className="alert alert-warn" role="status">
           <strong>{name}&rsquo;s permission expires soon</strong>
           <p>Reconnect now so syncing doesn&rsquo;t stop.</p>
-          <ConnectButton mode="reconnect" itemId={bank.itemId} label={`Reconnect ${name}`} />
+          <ConnectButton slug={slug} mode="reconnect" itemId={bank.itemId} label={`Reconnect ${name}`} />
         </div>
       ) : null}
       {bank.status === "ERROR" ? (
         <p className="alert alert-bad" role="alert">
           There&rsquo;s a problem on {name}&rsquo;s side{bank.errorCode ? ` (${bank.errorCode})` : ""}. It usually clears up on its own.{" "}
-          <Link href="/admin/connections">Details</Link>
+          <Link href={tenantPath(slug, "/connections")}>Details</Link>
         </p>
       ) : null}
     </>
@@ -154,7 +155,7 @@ export function TaxNote({ months }: { months: RevenueResult[] }) {
   );
 }
 
-export function ReportsCard({ month }: { month: string }) {
+export function ReportsCard({ base, month }: { base: string; month: string }) {
   return (
     <section className="card" aria-labelledby="reports-h">
       <div className="card-title">
@@ -163,15 +164,15 @@ export function ReportsCard({ month }: { month: string }) {
       </div>
       <p className="muted">The report as your accountant lays it out, for {monthLabel(month, true)} so far.</p>
       <div className="row">
-        <Link href={`/admin/reports/${month}`} className="btn btn-secondary">Open draft</Link>
-        <Link href="/admin/reports/year" className="btn btn-ghost">Year to date</Link>
-        <Link href="/admin/reports" className="btn btn-ghost">All months</Link>
+        <Link href={`${base}/reports/${month}`} className="btn btn-secondary">Open draft</Link>
+        <Link href={`${base}/reports/year`} className="btn btn-ghost">Year to date</Link>
+        <Link href={`${base}/reports`} className="btn btn-ghost">All months</Link>
       </div>
     </section>
   );
 }
 
-export function ReviewCard({ data }: { data: ReviewCardData }) {
+export function ReviewCard({ base, data }: { base: string; data: ReviewCardData }) {
   if (data.kind === "pending") {
     return (
       <section className="card" aria-labelledby="review-h">
@@ -194,7 +195,7 @@ export function ReviewCard({ data }: { data: ReviewCardData }) {
         <div className="kv-main"><dt>{monthLabel(data.month, true)}</dt><dd>{data.monthCount} <span className="small muted">({formatCents(data.monthCents)})</span></dd></div>
         <div><dt>Earlier in {data.year}</dt><dd>{backlog}</dd></div>
       </dl>
-      <Link href={`/admin/review?month=${data.month}`} className="btn btn-primary">{data.yearCount === 0 ? "Open review" : "Start reviewing"}</Link>
+      <Link href={`${base}/review?month=${data.month}`} className="btn btn-primary">{data.yearCount === 0 ? "Open review" : "Start reviewing"}</Link>
     </section>
   );
 }

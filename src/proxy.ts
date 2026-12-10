@@ -3,16 +3,28 @@ import type { NextRequest } from "next/server";
 import { upgradedSession } from "@/lib/access";
 import { db } from "@/lib/db";
 import { isDevAuthBypass } from "@/lib/dev-auth";
+import { LAST_TENANT_COOKIE } from "@/lib/home";
 import { SESSION_COOKIE, sessionCookieOptions, signSession, verifySessionToken } from "@/lib/session";
 
 // Optimistic gate only: unauthenticated visitors are redirected to /login.
-// Real authorization happens in requireMember() on every admin page/handler.
+// Real authorization happens in requireMember() on every tenant page/handler.
 // It also gives a cookie from before user ids its id (a page render can't set cookies). Once only per cookie.
+/** Remembers the tenant being looked at, only so "/" can go back to it (src/lib/home.ts). */
+function rememberTenant(request: NextRequest, response: NextResponse) {
+  const slug = /^\/t\/([a-z0-9-]+)(\/|$)/.exec(request.nextUrl.pathname)?.[1];
+  if (slug && request.cookies.get(LAST_TENANT_COOKIE)?.value !== slug) response.cookies.set(LAST_TENANT_COOKIE, slug, sessionCookieOptions(365 * 86_400));
+}
+
 export async function proxy(request: NextRequest) {
-  if (isDevAuthBypass()) return NextResponse.next();
+  if (isDevAuthBypass()) {
+    const response = NextResponse.next();
+    rememberTenant(request, response);
+    return response;
+  }
   const session = await verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value);
   if (!session) return NextResponse.redirect(new URL("/login", request.url));
   const response = NextResponse.next();
+  rememberTenant(request, response);
   if (!session.uid) {
     try {
       const upgraded = await upgradedSession(db, session);
@@ -25,5 +37,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin/:path*", "/plaid/:path*"],
+  matcher: ["/t/:path*", "/plaid/:path*"],
 };

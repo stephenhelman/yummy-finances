@@ -6,7 +6,7 @@ import { isFrozen } from "@/lib/rules/apply";
 import { requireClassification } from "@/lib/rules/readiness";
 
 // Editing the category list. Every change is audited. Locked snapshots are never touched, and rows in locked months are never
-// moved. Callers re-apply the rules afterwards (src/app/admin/rules/category-actions.ts) when a change could alter a classification.
+// moved. Callers re-apply the rules afterwards (src/app/t/[slug]/rules/category-actions.ts) when a change could alter a classification.
 
 type Client = Pick<PrismaClient, "category" | "categoryGroup" | "rule" | "bankTransaction" | "monthSnapshot" | "auditLog">;
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
