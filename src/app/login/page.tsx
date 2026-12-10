@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { requestMagicLink } from "@/lib/auth";
+import { requestMagicLink } from "@/lib/system/auth";
 import { isMailConfigured } from "@/lib/apps-script";
 import { isDevAuthBypass } from "@/lib/dev-auth";
 import { passcodeStatus } from "@/lib/passcode";

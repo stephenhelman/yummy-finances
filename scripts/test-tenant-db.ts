@@ -5,7 +5,8 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { PrismaClient } from "../src/generated/prisma/client";
 import { loadBankCard } from "../src/lib/dashboard";
-import { claimLock, releaseLock } from "../src/lib/job-lock";
+import { systemScope } from "../src/lib/system/scope";
+import { claimLock, releaseLock } from "../src/lib/system/job-lock";
 import { mergeCategories, moveToGroup, previewMerge, renameCategory, renameGroup } from "../src/lib/review/category-admin";
 import { prismaClassifyStore } from "../src/lib/review/prisma-store";
 import { loadPeople, loadTxnViews, reviewBadgeCount } from "../src/lib/review/queries";
@@ -13,8 +14,8 @@ import { classifyManually, confirmRule, describeUndo, setRuleActive, undoLast } 
 import { applyRules } from "../src/lib/rules/apply";
 import { lockMonth } from "../src/lib/snapshots";
 import { getLastCloverSyncAt, getLastSyncSummary } from "../src/lib/sync-now";
-import { SCOPED_MODELS, TenantViolation, UNSCOPED_WITH_BUSINESS_ID, tenantDb } from "../src/lib/tenant-db";
-import { userDb } from "../src/lib/user-db";
+import { SCOPED_MODELS, TenantViolation, UNSCOPED_WITH_BUSINESS_ID, tenantDb } from "../src/lib/system/tenant-db";
+import { userDb } from "../src/lib/system/user-db";
 import { MONTH, tenantHarness, type SeededTenant } from "./lib/tenant-harness";
 
 /** Every model with a businessId column is either scoped or excluded for a stated reason; relation lists match the schema. */
@@ -94,16 +95,17 @@ async function main() {
     await refused(dbB.category.update({ where: { id: b.categoryId }, data: { group: { connect: { id: a.groupId } } } }), /"group" relation/);
     await refused(dbB.categoryGroup.create({ data: { name: "n", categories: { connect: { id: a.categoryId } } } as never }), /"categories" relation/);
 
-    // what can't be limited to a tenant is refused, inside a transaction too
-    await refused(dbB.business.count(), /not available/);
-    await refused(dbB.plaidItem.findMany(), /not available/);
-    await refused(dbB.user.findMany(), /not available/);
-    await refused(dbB.membership.findMany(), /not available/);
-    await refused(dbB.loginToken.findMany(), /not available/);
-    await refused(dbB.$queryRaw`SELECT 1`, /raw SQL/);
-    await refused(dbB.$executeRawUnsafe(`UPDATE "Rule" SET "active" = false`), /raw SQL/);
-    await refused(dbB.$transaction(async (tx) => tx.$executeRaw`DELETE FROM "Rule"`), /raw SQL/);
-    await refused(dbB.$transaction(async (tx) => tx.business.count()), /not available/);
+    // what can't be limited to a tenant is refused, inside a transaction too. Its type already says no, so go around it.
+    const anything = dbB as unknown as PrismaClient;
+    await refused(anything.business.count(), /not available/);
+    await refused(anything.plaidItem.findMany(), /not available/);
+    await refused(anything.user.findMany(), /not available/);
+    await refused(anything.membership.findMany(), /not available/);
+    await refused(anything.loginToken.findMany(), /not available/);
+    await refused(anything.$queryRaw`SELECT 1`, /raw SQL/);
+    await refused(anything.$executeRawUnsafe(`UPDATE "Rule" SET "active" = false`), /raw SQL/);
+    await refused(anything.$transaction(async (tx) => tx.$executeRaw`DELETE FROM "Rule"`), /raw SQL/);
+    await refused(anything.$transaction(async (tx) => tx.business.count()), /not available/);
 
     // a VIEWER reads, and every write is refused
     const viewer = clientFor(b, "VIEWER");
@@ -124,7 +126,7 @@ async function main() {
     assert.equal(await everything(b), bBefore, "a refused call wrote nothing");
 
     // ============ case 4: locking a month in A doesn't freeze B
-    await lockMonth({ businessId: a.id, month: MONTH, data: { who: "a" }, inputsHash: "a" });
+    await lockMonth(dbA, { businessId: a.id, month: MONTH, data: { who: "a" }, inputsHash: "a" });
     assert.deepEqual([...(await storeA.lockedMonths())], [MONTH]);
     assert.deepEqual([...(await storeB.lockedMonths())], []);
     assert.equal(await dbB.monthSnapshot.count(), 0);
@@ -236,19 +238,19 @@ async function main() {
 
     const sync = (t: SeededTenant, headline: string) => client.auditLog.create({ data: { businessId: t.id, actor: "x", action: "sync_result", entity: "sync", payload: { headline, cloverOk: t.id === a.id } } });
     await sync(a, "from a");
-    assert.equal(await getLastSyncSummary(b.id), null);
+    assert.equal(await getLastSyncSummary(dbB, b.id), null);
     await sync(b, "from b");
-    assert.equal((await getLastSyncSummary(a.id) as unknown as { headline: string }).headline, "from a");
-    assert.equal((await getLastSyncSummary(b.id) as unknown as { headline: string }).headline, "from b");
-    assert.ok(await getLastCloverSyncAt(a.id));
-    assert.equal(await getLastCloverSyncAt(b.id), null);
+    assert.equal((await getLastSyncSummary(dbA, a.id) as unknown as { headline: string }).headline, "from a");
+    assert.equal((await getLastSyncSummary(dbB, b.id) as unknown as { headline: string }).headline, "from b");
+    assert.ok(await getLastCloverSyncAt(dbA, a.id));
+    assert.equal(await getLastCloverSyncAt(dbB, b.id), null);
     assert.deepEqual((await dbB.auditLog.findMany({ where: { action: "sync_result" } })).map((r) => r.businessId), [b.id]);
 
     process.env.PLAID_ENV = "sandbox";
     process.env.ENCRYPTION_KEY = randomBytes(32).toString("base64"); // the harness's fake tokens then read as unusable, which names the bank all the same
     await client.plaidItem.updateMany({ where: { businessId: b.id }, data: { institutionName: "B's Bank" } });
     for (const [t, name] of [[a, "Test Bank"], [b, "B's Bank"]] as const) {
-      const card = await loadBankCard({ id: t.id } as never);
+      const card = await loadBankCard(systemScope(t.id, client));
       assert.deepEqual(card.kind === "banks" && card.banks.map((x) => x.institution), [name]);
     }
     assert.deepEqual((await dbA.bankAccount.findMany()).map((x) => x.id), [a.accountId]);

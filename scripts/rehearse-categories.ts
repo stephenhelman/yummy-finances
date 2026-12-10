@@ -90,7 +90,7 @@ async function main() {
       must(audits >= 10, `category changes are audited (${audits} entries)`);
 
       // the report still builds from this data
-      const rep = await loadReport(business, "2026-09");
+      const rep = await loadReport(tx, business, "2026-09");
       must(rep.report.expenses.groups.length > 0, `report builds (${rep.status}, ${rep.source}, net ${rep.report.netIncomeCents})`);
       throw new Error(ROLLBACK);
     }, { timeout: 300_000, maxWait: 30_000 });

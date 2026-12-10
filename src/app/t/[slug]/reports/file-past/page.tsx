@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Notice, PendingNotice } from "@/components/review/txn-card";
 import { tenantPath } from "@/lib/paths";
-import { requireTenant } from "@/lib/request-tenant";
+import { requireTenant } from "@/lib/system/request-tenant";
 import type { Tenant } from "@/lib/tenant";
+import type { TenantDb } from "@/lib/system/tenant-db";
 import { currentMonth } from "@/lib/dates";
 import { monthLabel } from "@/lib/format";
 import { formatCents } from "@/lib/money";
@@ -20,9 +21,9 @@ type Params = Promise<Record<string, string | string[] | undefined>>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
 
 export default async function FilePastPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Params }) {
-  const { business } = await requireTenant((await params).slug, "ADMIN");
+  const { business, scope } = await requireTenant((await params).slug, "ADMIN");
   const sp = await searchParams;
-  if (!(await classificationIsReady(business.id))) return <PendingNotice />;
+  if (!(await classificationIsReady(scope.db, business.id))) return <PendingNotice />;
 
   const cur = currentMonth(new Date(), business.timezone);
   const prevYear = String(Number(cur.slice(0, 4)) - 1);
@@ -60,7 +61,7 @@ export default async function FilePastPage({ params, searchParams }: { params: P
         <button type="submit" className="btn btn-secondary">Review these months</button>
       </form>
 
-      {Array.isArray(months) ? <Confirm months={months} business={business} from={from!} to={to!} /> : null}
+      {Array.isArray(months) ? <Confirm db={scope.db} months={months} business={business} from={from!} to={to!} /> : null}
     </>
   );
 }
@@ -70,8 +71,8 @@ function next(m: string): string {
   return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`;
 }
 
-async function Confirm({ months, business, from, to }: { months: string[]; business: Tenant; from: string; to: string }) {
-  const loaded = await Promise.all(months.map(async (m) => ({ month: m, ...(await loadReport(business, m)) })));
+async function Confirm({ db, months, business, from, to }: { db: TenantDb; months: string[]; business: Tenant; from: string; to: string }) {
+  const loaded = await Promise.all(months.map(async (m) => ({ month: m, ...(await loadReport(db, business, m)) })));
   const plans = loaded.map((l) => ({ month: l.month, status: l.status, report: l.report }));
   const problems = problemsFor(plans, new Date(), business.timezone, new Set());
   const hard = problems.filter((p) => p.kind !== "unacknowledged"); // can't be fixed by ticking a box

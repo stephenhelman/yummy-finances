@@ -13,6 +13,7 @@ import { mapDef } from "../src/lib/report/mapping";
 import { prismaRulesStore } from "../src/lib/rules/prisma-store";
 import { markBackfillComplete } from "../src/lib/rules/readiness";
 import { summarize, summaryLines, type SummaryRow } from "../src/lib/rules/summary";
+import { systemScope } from "../src/lib/system/scope";
 import { scriptTenant } from "./lib/tenant-arg";
 
 const ROLLBACK = "rehearsal-rollback";
@@ -58,16 +59,17 @@ async function main() {
   const rehearse = process.argv.includes("--rehearse");
   console.log(`DB host: ${new URL(process.env.DATABASE_URL ?? "").host}${rehearse ? "  (rehearsal: nothing is stored)" : ""}`);
   const business = await scriptTenant(db, { shopOnly: "it uses the shop's code-defined rules" });
+  const tenant = systemScope(business.id).db;
   if (!rehearse) {
-    await run(db, business.id, false);
+    await run(tenant, business.id, false);
     if (!process.exitCode) {
-      await markBackfillComplete(db, business.id, "rules-apply-script", { script: 1 });
+      await markBackfillComplete(tenant, business.id, "rules-apply-script", { script: 1 });
       console.log("\nbackfill marker written: classification is now marked ready for this database");
     }
     return;
   }
   try {
-    await db.$transaction(async (tx) => {
+    await tenant.$transaction(async (tx) => {
       await run(tx, business.id, true);
       throw new Error(ROLLBACK);
     }, { timeout: 300_000, maxWait: 30_000 });

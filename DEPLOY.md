@@ -339,10 +339,11 @@ If a migration itself fails, nothing in it is applied; Prisma records it as fail
 
 Every page of a business now lives under `/t/<slug>/…` (the shop is `/t/shop`). There is no migration, no new environment variable and nothing to change in Plaid: banks still return to `/plaid/oauth`.
 
-- **Old addresses.** `/admin` and `/admin/…` redirect permanently to `/t/shop/…`, so bookmarks and installed home-screen icons keep working. `/` opens the business last looked at.
+- **Old addresses.** `/admin` and `/admin/…` redirect to `/t/shop/…`, so bookmarks and installed home-screen icons keep working. `/` opens the business last looked at.
 - **Apps Script: no new version needed.** The app writes full links into the notice text, built from `APP_URL`, and the deployed script already sends that text as it is. Check that `APP_URL` is the production address: the preflight only checks that it is well formed.
 - **Deploying.** A bank connection that is in the middle of its trip to the bank during the deploy can't be finished: start it again from Connections.
-- **Rolling back** to a deployment from before this: browsers that followed a permanent redirect remember it and will ask the old build for `/t/shop`, which it doesn't have. Open the old address with a `?x` on the end, or clear the site's data.
+- **The redirects are temporary (307) for this first release**, so rolling back works: browsers remember permanent ones and would keep asking the old build for `/t/shop`.
+- **To do about two weeks after milestone 2 has been live** (and no rollback is expected): make them permanent. In `next.config.ts` set `permanent: true` on the three `/admin` redirects, change `[307,` to `[308,` in `scripts/test-url-tenancy.ts`, run `npm test`, and deploy.
 
 ---
 

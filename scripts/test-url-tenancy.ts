@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import Module from "node:module";
 import { clearLink, parseLink, readRawLink, saveLink } from "../src/components/plaid-storage";
-import { homeTenantSlug, LAST_TENANT_COOKIE } from "../src/lib/home";
+import { homeTenantSlug, LAST_TENANT_COOKIE } from "../src/lib/system/home";
 import { appUrl, tenantPath } from "../src/lib/paths";
 import { safeReturnTo } from "../src/lib/review/gate";
 import { SESSION_COOKIE, createSessionToken } from "../src/lib/session";
@@ -43,10 +43,10 @@ async function redirects() {
     const to = res.headers.get("location");
     return to ? [res.status, to.replace("https://app.example.test", "")] : null;
   };
-  assert.deepEqual(await at("/admin"), [308, "/t/shop"]);
-  assert.deepEqual(await at("/admin/review?month=2026-03"), [308, "/t/shop/review?month=2026-03"]);
-  assert.deepEqual(await at("/admin/reports/2026-03/lock"), [308, "/t/shop/reports/2026-03/lock"]);
-  assert.deepEqual(await at("/admin/connect-bank"), [308, "/t/shop/connections"]);
+  assert.deepEqual(await at("/admin"), [307, "/t/shop"]);
+  assert.deepEqual(await at("/admin/review?month=2026-03"), [307, "/t/shop/review?month=2026-03"]);
+  assert.deepEqual(await at("/admin/reports/2026-03/lock"), [307, "/t/shop/reports/2026-03/lock"]);
+  assert.deepEqual(await at("/admin/connect-bank"), [307, "/t/shop/connections"]);
   assert.equal(await at("/api/admin/apply-rules"), null, "the cron-secret API keeps its address");
   assert.equal(await at("/t/shop"), null);
 }

@@ -1,5 +1,5 @@
-import type { Prisma } from "@/generated/prisma/client";
-import { db } from "@/lib/db";
+import type { Prisma, PrismaClient } from "@/generated/prisma/client";
+import { linkCloverRefunds } from "@/lib/system/clover-refunds";
 import { CloverClient } from "@/lib/clover/client";
 import {
   PAYMENT_COMPARE,
@@ -20,6 +20,8 @@ export const LOOKBACK_MONTHS = 2;
 /** Clover's order LIST only returns recent orders (about 90 days); an older order can still be fetched by its id. */
 export const ORDERS_BY_ID_PER_MONTH = 2000;
 const ORDER_BATCH = 50;
+
+type Client = Pick<PrismaClient, "cloverTender" | "cloverPayment" | "cloverRefund" | "cloverOrder" | "monthSnapshot" | "$transaction">;
 
 type Counts = { fetched: number; created: number; updated: number; unchanged: number; outsideWindow: number; updatedInLockedMonth: number };
 
@@ -50,7 +52,7 @@ const ORDER_EXPAND = "discounts,lineItems,lineItems.discounts,lineItems.modifica
 
 /** Updates in small transactions: one big batch outlives Prisma's 5s transaction timeout.
  *  Safe to interrupt: a re-run picks up whatever is still different. */
-async function updateInChunks<T>(items: readonly T[], toOp: (item: T) => Prisma.PrismaPromise<unknown>, size = 100) {
+async function updateInChunks<T>(db: Client, items: readonly T[], toOp: (item: T) => Prisma.PrismaPromise<unknown>, size = 100) {
   for (let i = 0; i < items.length; i += size) {
     await db.$transaction(items.slice(i, i + size).map(toOp), { timeout: 30_000 });
   }
@@ -63,7 +65,7 @@ async function updateInChunks<T>(items: readonly T[], toOp: (item: T) => Prisma.
  * Clover* tables. New rows whose saleTime lands in an already-locked month are flagged
  * isLate with adjustmentMonth = the current open month.
  */
-export async function syncCloverMonth(args: {
+export async function syncCloverMonth(db: Client, args: {
   businessId: string;
   timezone: string;
   month: string;
@@ -110,16 +112,12 @@ export async function syncCloverMonth(args: {
 
   const reports: CloverMonthReport[] = [];
   for (const m of months) {
-    reports.push(await syncOneMonth({ businessId, timezone, month: m, client, tenders, lockedMonths, openMonth, maxOrdersById }));
+    reports.push(await syncOneMonth(db, { businessId, timezone, month: m, client, tenders, lockedMonths, openMonth, maxOrdersById }));
   }
 
   // Link refunds to their payments (set-based, idempotent). A refund can reference a payment
   // from a month that hasn't been synced; it links once that payment is stored.
-  const refundsLinked = await db.$executeRaw`
-    UPDATE "CloverRefund" r SET "paymentId" = p."id"
-    FROM "CloverPayment" p
-    WHERE r."businessId" = ${businessId} AND r."paymentId" IS NULL
-      AND r."cloverPaymentId" = p."cloverId" AND p."businessId" = r."businessId"`;
+  const refundsLinked = await linkCloverRefunds(businessId); // raw SQL: a tenant client can't run it
   const { start } = monthBounds(months[0], timezone);
   const { end } = monthBounds(month, timezone);
   const refundsUnlinked = await db.cloverRefund.count({
@@ -129,7 +127,7 @@ export async function syncCloverMonth(args: {
   return { month, timezone, tenders: tenderRows.length, months: reports, refundsLinked, refundsUnlinked };
 }
 
-async function syncOneMonth(ctx: {
+async function syncOneMonth(db: Client, ctx: {
   businessId: string;
   timezone: string;
   month: string;
@@ -169,7 +167,7 @@ async function syncOneMonth(ctx: {
     });
   }
   if (updP.length) {
-    await updateInChunks(updP, (p) => db.cloverPayment.update({ where: { cloverId: p.cloverId }, data: { ...p, raw: json(p.raw) } }));
+    await updateInChunks(db, updP, (p) => db.cloverPayment.update({ where: { cloverId: p.cloverId }, data: { ...p, raw: json(p.raw) } }));
   }
 
   // Refunds
@@ -190,7 +188,7 @@ async function syncOneMonth(ctx: {
     });
   }
   if (updR.length) {
-    await updateInChunks(updR, (r) => db.cloverRefund.update({ where: { cloverId: r.cloverId }, data: { ...r, raw: json(r.raw) } }));
+    await updateInChunks(db, updR, (r) => db.cloverRefund.update({ where: { cloverId: r.cloverId }, data: { ...r, raw: json(r.raw) } }));
   }
 
   // Orders (discounts). Same window and idempotency as payments: new rows are created, changed rows updated, the rest untouched.
@@ -207,10 +205,10 @@ async function syncOneMonth(ctx: {
     return e && orderChanged(e, o);
   });
   if (newO.length) await db.cloverOrder.createMany({ data: newO.map((o) => ({ businessId, ...o, discountNames: o.discountNames })), skipDuplicates: true });
-  if (updO.length) await updateInChunks(updO, (o) => db.cloverOrder.update({ where: { businessId_cloverId: { businessId, cloverId: o.cloverId } }, data: { ...o } }));
+  if (updO.length) await updateInChunks(db, updO, (o) => db.cloverOrder.update({ where: { businessId_cloverId: { businessId, cloverId: o.cloverId } }, data: { ...o } }));
 
   // Orders the list didn't return (older than its window) but that a stored SUCCESS payment points at: fetch them by id.
-  const byId = await fetchMissingOrders({ businessId, client, start, end, max: maxOrdersById });
+  const byId = await fetchMissingOrders(db, { businessId, client, start, end, max: maxOrdersById });
 
   return {
     month,
@@ -248,7 +246,7 @@ async function syncOneMonth(ctx: {
  * Orders for this month's successful payments that we have no stored order for, fetched in batches of 50 ids (the client backs off
  * on 429). Bounded by `max` per call so a routine sync stays quick; a backfill passes Infinity and is simply re-run.
  */
-async function fetchMissingOrders(args: { businessId: string; client: CloverClient; start: Date; end: Date; max: number }): Promise<{ created: number; withDiscount: number; stillMissing: number }> {
+async function fetchMissingOrders(db: Client, args: { businessId: string; client: CloverClient; start: Date; end: Date; max: number }): Promise<{ created: number; withDiscount: number; stillMissing: number }> {
   const { businessId, client, start, end, max } = args;
   const paid = await db.cloverPayment.findMany({ where: { businessId, saleTime: { gte: start, lt: end }, result: "SUCCESS", excluded: false, orderId: { not: null } }, select: { orderId: true } });
   const ids = [...new Set(paid.map((p) => p.orderId!))];

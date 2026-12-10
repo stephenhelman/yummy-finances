@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireTenantApi } from "@/lib/request-tenant";
+import { requireTenantApi } from "@/lib/system/request-tenant";
 import { createUpdateLinkToken, plaidErrorSummary } from "@/lib/plaid";
 import { PlaidItemUnusableError } from "@/lib/plaid-item";
 import { isRedirectUriProblem } from "@/lib/plaid-link";
@@ -8,12 +8,12 @@ import { isSameOrigin, itemIdFrom } from "@/lib/request";
 export async function POST(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const access = await requireTenantApi((await params).slug, "ADMIN");
   if (access instanceof Response) return access;
-  const { business } = access;
+  const { scope } = access;
   if (!isSameOrigin(request)) return NextResponse.json({ error: "bad_origin" }, { status: 403 });
   const itemId = await itemIdFrom(request);
   if (!itemId) return NextResponse.json({ error: "missing_item_id" }, { status: 400 });
   try {
-    return NextResponse.json({ link_token: await createUpdateLinkToken(business.id, itemId) });
+    return NextResponse.json({ link_token: await createUpdateLinkToken(scope, itemId) });
   } catch (e) {
     if (e instanceof PlaidItemUnusableError) return NextResponse.json({ error: "item_unusable", code: e.code, message: e.message }, { status: 409 });
     const summary = plaidErrorSummary(e);

@@ -5,7 +5,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { db } from "../src/lib/db";
 import { ATTEMPT_WINDOW_MS, attemptPasscodeLogin } from "../src/lib/passcode";
-import { passcodeStore } from "../src/lib/passcode-db";
+import { passcodeStore } from "../src/lib/system/passcode-db";
 
 const IP = "203.0.113.77"; // RFC 5737 documentation range, never a real client
 const CODE = "db-test-passcode-0123456789";

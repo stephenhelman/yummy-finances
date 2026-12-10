@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { BankCard, CloverCard, CloverCardSkeleton, ReportsCard, RevenueCard, ReviewCard, TaxNote } from "@/components/dashboard-cards";
 import { tenantPath } from "@/lib/paths";
-import { requireTenant } from "@/lib/request-tenant";
+import { requireTenant } from "@/lib/system/request-tenant";
 import { loadDashboard, loadReviewCard } from "@/lib/dashboard";
 import { dayOfMonth, monthLabel } from "@/lib/format";
 import { getLastCloverSyncAt } from "@/lib/sync-now";
@@ -11,11 +11,11 @@ import { SyncNowButton } from "./connections/sync-now-button";
 export const metadata: Metadata = { title: "Dashboard" };
 
 export default async function Dashboard({ params }: { params: Promise<{ slug: string }> }) {
-  const { business } = await requireTenant((await params).slug, "VIEWER");
+  const { business, scope } = await requireTenant((await params).slug, "VIEWER");
   const base = tenantPath(business.slug);
   const now = new Date();
-  const [d, cloverSyncedAt] = await Promise.all([loadDashboard(business, now), getLastCloverSyncAt(business.id)]);
-  const review = await loadReviewCard(business, d.currentMonth);
+  const [d, cloverSyncedAt] = await Promise.all([loadDashboard(scope, business, now), getLastCloverSyncAt(scope.db, business.id)]);
+  const review = await loadReviewCard(scope, business, d.currentMonth);
 
   const today = dayOfMonth(now, business.timezone);
   const curName = monthLabel(d.currentMonth);

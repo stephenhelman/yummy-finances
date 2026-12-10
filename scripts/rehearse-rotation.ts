@@ -4,7 +4,7 @@
 import "dotenv/config";
 import { createHash, randomBytes } from "node:crypto";
 import { db } from "../src/lib/db";
-import { rotateTokens, prismaTokenStoreFor } from "../src/lib/rotate-tokens";
+import { rotateTokens, prismaTokenStoreFor } from "../src/lib/system/rotate-tokens";
 
 const ROLLBACK = "rehearsal-rollback";
 const digest = (xs: string[]) => createHash("sha256").update(xs.join("|")).digest("hex").slice(0, 12);

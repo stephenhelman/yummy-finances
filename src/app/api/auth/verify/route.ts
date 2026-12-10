@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { consumeMagicLink, startSession } from "@/lib/auth";
+import { consumeMagicLink, startSession } from "@/lib/system/auth";
 
 export async function POST(request: Request) {
   const form = await request.formData();

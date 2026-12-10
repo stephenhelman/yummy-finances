@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { rejectUnlessCron } from "@/lib/cron";
 import { hasPreviousKey } from "@/lib/crypto";
-import { prismaTokenStore, rotateTokens } from "@/lib/rotate-tokens";
+import { prismaTokenStore, rotateTokens } from "@/lib/system/rotate-tokens";
 
 // Re-encrypts every stored Plaid token with the current ENCRYPTION_KEY. Runs inside the deployed
 // environment so production keys never reach a laptop. Auth: `Authorization: Bearer $CRON_SECRET`.

@@ -4,7 +4,7 @@
 import "dotenv/config";
 import { spawnSync } from "node:child_process";
 import { db } from "../src/lib/db";
-import { runPreflight, type Check } from "../src/lib/preflight";
+import { runPreflight, type Check } from "../src/lib/system/preflight";
 import { scrub } from "../src/lib/preflight-env";
 import { parseTenantArg } from "./lib/tenant-arg";
 

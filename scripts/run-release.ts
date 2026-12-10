@@ -5,6 +5,7 @@ import "dotenv/config";
 import { checkGuard } from "../src/lib/predeploy-guard";
 import { db } from "../src/lib/db";
 import { prismaReleaseDeps, runRulesRelease } from "../src/lib/rules/release";
+import { systemScope } from "../src/lib/system/scope";
 import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
@@ -12,6 +13,6 @@ async function main() {
   if (!g.ok) throw new Error(`REFUSED: ${g.reason}`);
   console.log(`Target dev, endpoint ${g.endpoint}`);
   const business = await scriptTenant(db, { shopOnly: "it uses the shop's code-defined rules" });
-  console.log(JSON.stringify(await runRulesRelease(prismaReleaseDeps(db, business.id, "release-dev")), null, 2));
+  console.log(JSON.stringify(await runRulesRelease(prismaReleaseDeps(systemScope(business.id).db, business.id, "release-dev")), null, 2));
 }
 main().catch((e) => { console.error((e as Error).message); process.exitCode = 1; }).finally(() => db.$disconnect());

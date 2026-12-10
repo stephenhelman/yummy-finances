@@ -3,8 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { tenantPath } from "@/lib/paths";
-import { requireTenant } from "@/lib/request-tenant";
-import { db } from "@/lib/db";
+import { requireTenant } from "@/lib/system/request-tenant";
 import { classificationIsReady, safeReturnTo, withMessage } from "@/lib/review/gate";
 import { prismaClassifyStore } from "@/lib/review/prisma-store";
 import { classifyManually, undoLast } from "@/lib/review/service";
@@ -13,8 +12,8 @@ import { classifyManually, undoLast } from "@/lib/review/service";
 // They finish with a redirect so the page re-renders with the next card and a one-line message.
 
 async function context(slug: string) {
-  const { business, member: { actor } } = await requireTenant(slug, "ADMIN");
-  return { base: tenantPath(business.slug), store: prismaClassifyStore(db, business.id, actor), ready: await classificationIsReady(business.id) };
+  const { business, scope, member: { actor } } = await requireTenant(slug, "ADMIN");
+  return { base: tenantPath(business.slug), store: prismaClassifyStore(scope.db, business.id, actor), ready: await classificationIsReady(scope.db, business.id) };
 }
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;

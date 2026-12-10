@@ -5,7 +5,8 @@
 // another tenant's categoryId (or account, rule, group...) is stopped only by database constraints (build step 10), and
 // until then `include` would follow it.
 //
-// Not here: User, Membership and PlaidItem (src/lib/user-db.ts), Business, and sign-in tokens.
+// Not here: User and Membership (user-db.ts), PlaidItem (user-db.ts by owner, tenant-banks.ts by tenant), Business
+// (tenant-settings.ts), and sign-in tokens. Its type offers only the tenant models, so reaching for another does not compile.
 import type { MembershipRole, PrismaClient } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 
@@ -26,10 +27,15 @@ export const SCOPED_MODELS: Readonly<Record<string, readonly string[]>> = {
   Settlement: ["business", "bankTransaction"],
 };
 
+export type TenantDb = Pick<
+  PrismaClient,
+  "auditLog" | "bankAccount" | "bankTransaction" | "category" | "categoryGroup" | "cloverOrder" | "cloverPayment" | "cloverRefund" | "cloverTender" | "jobRun" | "monthSnapshot" | "rule" | "settlement" | "$transaction"
+>;
+
 /** Models that have a businessId and are deliberately NOT here, and why. */
 export const UNSCOPED_WITH_BUSINESS_ID: Readonly<Record<string, string>> = {
-  PlaidItem: "a bank login belongs to a person: src/lib/user-db.ts, by ownerUserId",
-  Membership: "says who may open a tenant: src/lib/user-db.ts, by userId",
+  PlaidItem: "a bank login belongs to a person: user-db.ts by ownerUserId, tenant-banks.ts by tenant",
+  Membership: "says who may open a tenant: user-db.ts, by userId",
   LoginToken: "signing in is not about a tenant",
 };
 
@@ -48,7 +54,7 @@ export type TenantContext = { businessId: string; role: MembershipRole };
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 
-export function tenantDb(ctx: TenantContext, client: PrismaClient = db) {
+export function tenantDb(ctx: TenantContext, client: PrismaClient = db): TenantDb {
   const { businessId, role } = ctx;
   // an empty id would drop the filter altogether: Prisma ignores `undefined`
   if (typeof businessId !== "string" || !businessId) throw new TenantViolation("tenantDb needs a businessId");
@@ -81,7 +87,7 @@ export function tenantDb(ctx: TenantContext, client: PrismaClient = db) {
     return stamp ? { ...row, businessId } : row;
   }
 
-  return client.$extends({
+  const scopedClient = client.$extends({
     name: "tenant",
     query: {
       // top level, not $allModels: raw SQL passes through here too (with no model) and is refused
@@ -106,6 +112,5 @@ export function tenantDb(ctx: TenantContext, client: PrismaClient = db) {
       },
     },
   });
+  return scopedClient as unknown as TenantDb;
 }
-
-export type TenantDb = ReturnType<typeof tenantDb>;

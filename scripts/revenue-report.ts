@@ -4,6 +4,7 @@ import "dotenv/config";
 import { db } from "../src/lib/db";
 import { loadMonthRevenue } from "../src/lib/revenue-db";
 import type { Split } from "../src/lib/revenue";
+import { systemScope } from "../src/lib/system/scope";
 import { scriptTenant } from "./lib/tenant-arg";
 
 const usd = (c: number) => (c / 100).toLocaleString("en-US", { style: "currency", currency: "USD" }).padStart(12);
@@ -14,7 +15,7 @@ async function main() {
   if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("Usage: npm run revenue -- --month=YYYY-MM");
   console.log(`DB host: ${new URL(process.env.DATABASE_URL ?? "").host}`);
   const b = await scriptTenant(db);
-  const r = await loadMonthRevenue({ businessId: b.id, timezone: b.timezone, month });
+  const r = await loadMonthRevenue(systemScope(b.id).db, { businessId: b.id, timezone: b.timezone, month });
 
   console.log(`\nRevenue ${r.month} (${r.timezone})  ${r.startUtc} -> ${r.endUtc}`);
   console.log(`  ${"".padEnd(24)}${"total".padStart(12)}${"card".padStart(12)}${"cash".padStart(12)}`);

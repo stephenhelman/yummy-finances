@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { startPasscodeSession } from "@/lib/auth";
+import { startPasscodeSession } from "@/lib/system/auth";
 import { attemptPasscodeLogin, clientIp, passcodeStatus } from "@/lib/passcode";
-import { passcodeStore } from "@/lib/passcode-db";
+import { passcodeStore } from "@/lib/system/passcode-db";
 import { isSameOrigin } from "@/lib/request";
 
 export async function POST(request: Request) {

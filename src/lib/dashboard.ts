@@ -1,6 +1,5 @@
 import { CloverApiError, CloverClient } from "@/lib/clover/client";
 import { currentMonth, previousMonth } from "@/lib/dates";
-import { db } from "@/lib/db";
 import { PlaidItemUnusableError, unlockItemToken } from "@/lib/plaid-item";
 import { resolvePlaidEnv } from "@/lib/plaid-config";
 import type { ItemStatus } from "@/lib/plaid-health";
@@ -10,6 +9,7 @@ import { classificationIsReady } from "@/lib/review/gate";
 import { loadTxnViews } from "@/lib/review/queries";
 import { queueSince, reviewQueue, reviewSummary } from "@/lib/review/view";
 import { getLastSyncSummary } from "@/lib/sync-now";
+import type { TenantScope } from "@/lib/system/scope";
 
 type Business = { id: string; timezone: string };
 
@@ -25,14 +25,14 @@ export type BankCardState =
 /** Anything but a healthy bank: needs a reconnect, has a bank-side problem, or can't be used here. */
 export const bankNeedsAttention = (b: BankSummary) => b.kind === "unusable" || b.status !== "OK";
 
-export async function loadBankCard(business: Business): Promise<BankCardState> {
+export async function loadBankCard(scope: TenantScope): Promise<BankCardState> {
   let env: string;
   try {
     env = resolvePlaidEnv();
   } catch (e) {
     return { kind: "config_error", message: (e as Error).message };
   }
-  const items = await db.plaidItem.findMany({ where: { businessId: business.id, environment: env }, orderBy: { createdAt: "asc" } });
+  const items = await scope.banks.list(env);
   if (!items.length) return { kind: "none" };
   const banks: BankSummary[] = items.map((item) => {
     try {
@@ -75,15 +75,15 @@ export type DashboardData = {
   lastSync: Awaited<ReturnType<typeof getLastSyncSummary>>;
 };
 
-export async function loadDashboard(business: Business, now = new Date()): Promise<DashboardData> {
+export async function loadDashboard(scope: TenantScope, business: Business, now = new Date()): Promise<DashboardData> {
   const cur = currentMonth(now, business.timezone);
   const prev = previousMonth(now, business.timezone);
   const args = { businessId: business.id, timezone: business.timezone };
   const [current, previous, bank, lastSync] = await Promise.all([
-    loadMonthRevenue({ ...args, month: cur }),
-    loadMonthRevenue({ ...args, month: prev }),
-    loadBankCard(business),
-    getLastSyncSummary(business.id),
+    loadMonthRevenue(scope.db, { ...args, month: cur }),
+    loadMonthRevenue(scope.db, { ...args, month: prev }),
+    loadBankCard(scope),
+    getLastSyncSummary(scope.db, business.id),
   ]);
   return { currentMonth: cur, previousMonth: prev, current, previous, bank, lastSync };
 }
@@ -93,9 +93,9 @@ export const hasSales = (r: RevenueResult) => r.counts.payments.total + r.counts
 export type ReviewCardData = { kind: "pending" } | { kind: "ready"; month: string; year: string; monthCount: number; monthCents: number; yearCount: number };
 
 /** The "To review" numbers: this month's queue and the year's backlog. Goes through the classification gate. */
-export async function loadReviewCard(business: Business, month: string): Promise<ReviewCardData> {
-  if (!(await classificationIsReady(business.id))) return { kind: "pending" };
-  const queue = reviewQueue(await loadTxnViews(db, business.id, { reviewOnly: true }), queueSince(month));
+export async function loadReviewCard(scope: TenantScope, business: Business, month: string): Promise<ReviewCardData> {
+  if (!(await classificationIsReady(scope.db, business.id))) return { kind: "pending" };
+  const queue = reviewQueue(await loadTxnViews(scope.db, business.id, { reviewOnly: true }), queueSince(month));
   const year = month.slice(0, 4);
   return { kind: "ready", month, year, ...reviewSummary(queue, month, year) };
 }

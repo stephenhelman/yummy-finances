@@ -184,7 +184,7 @@ async function main() {
       await signIn(email, via);
       for (const key of [...gated.map(([k]) => k), ...signedIn]) assert.equal(await call(key), "login", `no users, ${email || via}: ${key}`);
     }
-    const { consumeMagicLink } = await import("../src/lib/auth");
+    const { consumeMagicLink } = await import("../src/lib/system/auth");
     assert.equal(await consumeMagicLink(await link(LISTED)), null, "a link for an address with no user opens nothing");
 
     // ---- platform admin without a membership: nothing

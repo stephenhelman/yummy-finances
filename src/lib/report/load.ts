@@ -1,4 +1,4 @@
-import { db } from "@/lib/db";
+import type { PrismaClient } from "@/generated/prisma/client";
 import { monthBounds } from "@/lib/dates";
 import { asReport } from "@/lib/report";
 import { discountsForMonth } from "@/lib/report/discounts";
@@ -14,9 +14,11 @@ import { KINDS } from "@/lib/rules/types";
 const KIND_SET = new Set<string>(KINDS);
 type Business = { id: string; timezone: string; salesTaxInRevenue: boolean };
 
+type Client = Pick<PrismaClient, "auditLog" | "bankTransaction" | "category" | "cloverOrder" | "cloverPayment" | "cloverRefund" | "monthSnapshot">;
+
 export type LoadedReport = { report: Report; source: "live" | "snapshot"; status: "DRAFT" | "LOCKED"; lockedAt?: Date | null; emailSentAt?: Date | null; /** written to the workbook by "Lock & file past months" (no email) */ filedAt?: Date | null };
 
-export async function loadReport(business: Business, month: string): Promise<LoadedReport> {
+export async function loadReport(db: Client, business: Business, month: string): Promise<LoadedReport> {
   await requireClassification(db, business.id);
 
   const snap = await db.monthSnapshot.findUnique({ where: { businessId_month: { businessId: business.id, month } } });
@@ -29,17 +31,17 @@ export async function loadReport(business: Business, month: string): Promise<Loa
     // locked before this layout existed: fall through and show it live, labelled
   }
 
-  const report = await buildLiveReport(business, month);
+  const report = await buildLiveReport(db, business, month);
   return { report, source: "live", status: snap?.status === "LOCKED" ? "LOCKED" : "DRAFT", lockedAt: snap?.lockedAt, emailSentAt: snap?.emailSentAt };
 }
 
 /** The month as it would be reported right now, from the live data (never from a snapshot). */
-export async function buildLiveReport(business: Business, month: string): Promise<Report> {
+export async function buildLiveReport(db: Client, business: Business, month: string): Promise<Report> {
   const { start, end } = monthBounds(month, business.timezone);
   const civil = { gte: new Date(`${month}-01T00:00:00Z`), lt: nextMonth(month) };
 
   const [revenue, payments, categories, bank] = await Promise.all([
-    loadMonthRevenue({ businessId: business.id, timezone: business.timezone, month }),
+    loadMonthRevenue(db, { businessId: business.id, timezone: business.timezone, month }),
     db.cloverPayment.findMany({ where: { businessId: business.id, saleTime: { gte: start, lt: end } }, select: { orderId: true, amountCents: true, taxCents: true, result: true, excluded: true, saleTime: true } }),
     db.category.findMany({ where: { businessId: business.id }, include: { group: true } }),
     db.bankTransaction.findMany({

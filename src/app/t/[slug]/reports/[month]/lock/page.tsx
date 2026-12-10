@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PendingNotice } from "@/components/review/txn-card";
 import { tenantPath } from "@/lib/paths";
-import { requireTenant } from "@/lib/request-tenant";
+import { requireTenant } from "@/lib/system/request-tenant";
 import { monthLabel } from "@/lib/format";
 import { formatCents } from "@/lib/money";
 import { classificationIsReady } from "@/lib/review/gate";
@@ -15,12 +15,12 @@ export const metadata: Metadata = { title: "Lock and send" };
 
 export default async function LockPage({ params }: { params: Promise<{ slug: string; month: string }> }) {
   const { slug, month } = await params;
-  const { business } = await requireTenant(slug, "ADMIN");
+  const { business, scope } = await requireTenant(slug, "ADMIN");
   const reports = tenantPath(business.slug, "/reports");
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) notFound();
-  if (!(await classificationIsReady(business.id))) return <PendingNotice />;
+  if (!(await classificationIsReady(scope.db, business.id))) return <PendingNotice />;
 
-  const { report, status, emailSentAt } = await loadReport(business, month);
+  const { report, status, emailSentAt } = await loadReport(scope.db, business, month);
   const elig = lockEligibility(month, new Date(), business.timezone);
   const recipients = [business.ownerEmail, business.ccEmail].filter(Boolean).join(", ");
   const unreviewed = unreviewedCount(report);

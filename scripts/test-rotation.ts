@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { decryptDetailed, encrypt, probeKey } from "../src/lib/crypto";
-import { rotateTokens, type TokenStore } from "../src/lib/rotate-tokens";
+import { rotateTokens, type TokenStore } from "../src/lib/system/rotate-tokens";
 
 const A = randomBytes(32).toString("base64"); // old key
 const B = randomBytes(32).toString("base64"); // new key

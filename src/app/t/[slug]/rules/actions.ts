@@ -3,19 +3,18 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { tenantPath } from "@/lib/paths";
-import { requireTenant } from "@/lib/request-tenant";
-import { db } from "@/lib/db";
+import { requireTenant } from "@/lib/system/request-tenant";
 import { classificationIsReady, safeReturnTo, withMessage } from "@/lib/review/gate";
 import { prismaClassifyStore } from "@/lib/review/prisma-store";
 import { changeRule, confirmRule, labelRecipient, setRuleActive, type RuleOutcome } from "@/lib/review/service";
 import type { RecipientLabel } from "@/lib/rules/zelle";
 
 async function run(slug: string, formData: FormData, fn: (store: ReturnType<typeof prismaClassifyStore>) => Promise<RuleOutcome>, done: string): Promise<never> {
-  const { business, member: { actor } } = await requireTenant(slug, "ADMIN");
+  const { business, scope, member: { actor } } = await requireTenant(slug, "ADMIN");
   const base = tenantPath(business.slug);
   const back = safeReturnTo(formData.get("returnTo"), base, `${base}/rules`);
-  if (!(await classificationIsReady(business.id))) redirect(withMessage(back, "error", "Transactions haven't been categorized yet."));
-  const res = await fn(prismaClassifyStore(db, business.id, actor));
+  if (!(await classificationIsReady(scope.db, business.id))) redirect(withMessage(back, "error", "Transactions haven't been categorized yet."));
+  const res = await fn(prismaClassifyStore(scope.db, business.id, actor));
   revalidatePath(base, "layout");
   if (!res.ok) redirect(withMessage(back, "error", res.error));
   const n = res.reapplied.changed;

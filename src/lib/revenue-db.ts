@@ -1,9 +1,9 @@
-import { db } from "@/lib/db";
+import type { PrismaClient } from "@/generated/prisma/client";
 import { monthBounds } from "@/lib/dates";
 import { computeRevenue, type RevenueResult } from "@/lib/revenue";
 
 /** Loads a month's Clover rows (by saleTime) and computes revenue. Read-only. */
-export async function loadMonthRevenue(args: {
+export async function loadMonthRevenue(db: Pick<PrismaClient, "cloverPayment" | "cloverRefund">, args: {
   businessId: string;
   timezone: string;
   month: string;

@@ -10,6 +10,7 @@ import { db } from "../src/lib/db";
 import { PLAID_DAYS_REQUESTED } from "../src/lib/plaid-config";
 import { PlaidConnectInProgressError, PlaidInstitutionAlreadyConnectedError, connectItem, createLinkToken, getPlaid, plaidErrorSummary } from "../src/lib/plaid";
 import { removeSandbox } from "./plaid-sandbox-remove";
+import { systemScope } from "../src/lib/system/scope";
 import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
@@ -20,9 +21,10 @@ async function main() {
 
   const business = await scriptTenant(db);
   await removeSandbox(business.id); // start clean
+  const scope = systemScope(business.id);
 
   // 1. link token (server route logic)
-  const linkToken = await createLinkToken(business.id);
+  const linkToken = await createLinkToken(scope);
   assert.ok(linkToken.startsWith("link-sandbox-"), "got a sandbox link token");
   const meta = await client.linkTokenGet({ link_token: linkToken });
   const cfg = meta.data.metadata as { products?: string[]; transactions?: { days_requested?: number } } | undefined;
@@ -37,7 +39,7 @@ async function main() {
   });
 
   // 3. exchange + store (the real code path)
-  const item = await connectItem({ businessId: business.id, publicToken: pt.data.public_token });
+  const item = await connectItem(scope, { publicToken: pt.data.public_token });
   console.log(`connected: ${item.institutionName} status=${item.status} env=${item.environment}`);
 
   // 4. verify what was stored
@@ -57,17 +59,17 @@ async function main() {
   //    refused while one is in flight; a different institution connects as a second bank
   assert.equal(row.institutionId, "ins_109508");
   const pt2 = await client.sandboxPublicTokenCreate({ institution_id: "ins_109508", initial_products: [Products.Transactions] });
-  await assert.rejects(connectItem({ businessId: business.id, publicToken: pt2.data.public_token }), PlaidInstitutionAlreadyConnectedError);
+  await assert.rejects(connectItem(scope, { publicToken: pt2.data.public_token }), PlaidInstitutionAlreadyConnectedError);
   console.log("same institution refused");
-  await createLinkToken(business.id);
-  await assert.rejects(createLinkToken(business.id), PlaidConnectInProgressError);
+  await createLinkToken(scope);
+  await assert.rejects(createLinkToken(scope), PlaidConnectInProgressError);
   console.log("second link token refused while one is in flight");
   const pt3 = await client.sandboxPublicTokenCreate({
     institution_id: "ins_109511", // Tartan Bank
     initial_products: [Products.Transactions],
     options: { override_username: "user_good", override_password: "pass_good", transactions: { days_requested: PLAID_DAYS_REQUESTED } },
   });
-  const second = await connectItem({ businessId: business.id, publicToken: pt3.data.public_token });
+  const second = await connectItem(scope, { publicToken: pt3.data.public_token });
   assert.notEqual(second.id, item.id);
   assert.equal(await db.plaidItem.count({ where: { businessId: business.id, environment: "sandbox" } }), 2);
   console.log(`second bank connected: ${second.institutionName}`);

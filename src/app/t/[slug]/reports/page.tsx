@@ -2,9 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Notice, PendingNotice } from "@/components/review/txn-card";
 import { tenantPath } from "@/lib/paths";
-import { requireTenant } from "@/lib/request-tenant";
+import { requireTenant } from "@/lib/system/request-tenant";
 import { currentMonth } from "@/lib/dates";
-import { db } from "@/lib/db";
 import { monthLabel } from "@/lib/format";
 import { classificationIsReady } from "@/lib/review/gate";
 import { setSalesTaxInRevenueAction } from "./actions";
@@ -15,10 +14,10 @@ type Params = Promise<Record<string, string | string[] | undefined>>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
 
 export default async function ReportsPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Params }) {
-  const { business } = await requireTenant((await params).slug, "VIEWER");
+  const { business, scope } = await requireTenant((await params).slug, "VIEWER");
   const here = tenantPath(business.slug, "/reports");
   const sp = await searchParams;
-  if (!(await classificationIsReady(business.id))) {
+  if (!(await classificationIsReady(scope.db, business.id))) {
     return (
       <>
         <h1>Reports</h1>
@@ -29,7 +28,7 @@ export default async function ReportsPage({ params, searchParams }: { params: Pr
   const cur = currentMonth(new Date(), business.timezone);
   const year = cur.slice(0, 4);
   const months = Array.from({ length: Number(cur.slice(5)) }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`).reverse();
-  const snaps = new Map((await db.monthSnapshot.findMany({ where: { businessId: business.id, month: { in: months } }, select: { month: true, status: true } })).map((s) => [s.month, s.status]));
+  const snaps = new Map((await scope.db.monthSnapshot.findMany({ where: { businessId: business.id, month: { in: months } }, select: { month: true, status: true } })).map((s) => [s.month, s.status]));
 
   return (
     <>

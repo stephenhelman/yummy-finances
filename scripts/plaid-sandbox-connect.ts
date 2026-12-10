@@ -6,6 +6,7 @@ import { Products } from "plaid";
 import { db } from "../src/lib/db";
 import { PLAID_DAYS_REQUESTED } from "../src/lib/plaid-config";
 import { connectItem, getPlaid, plaidErrorSummary } from "../src/lib/plaid";
+import { systemScope } from "../src/lib/system/scope";
 import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
@@ -18,7 +19,7 @@ async function main() {
     initial_products: [Products.Transactions],
     options: { override_username: user, override_password: "pass_good", transactions: { days_requested: PLAID_DAYS_REQUESTED } },
   });
-  const item = await connectItem({ businessId: business.id, publicToken: pt.data.public_token });
+  const item = await connectItem(systemScope(business.id), { publicToken: pt.data.public_token });
   console.log(`Connected sandbox bank "${item.institutionName}" as ${user}. (Remove with: npm run plaid:sandbox-remove)`);
 }
 main()

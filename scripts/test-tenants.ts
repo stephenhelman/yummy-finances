@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { claimLock, releaseLock } from "../src/lib/job-lock";
-import { passcodeStore } from "../src/lib/passcode-db";
+import { claimLock, releaseLock } from "../src/lib/system/job-lock";
+import { passcodeStore } from "../src/lib/system/passcode-db";
 import { buildLiveReport } from "../src/lib/report/load";
 import { loadMonthRevenue } from "../src/lib/revenue-db";
 import { addCategory, moveToGroup, renameCategory } from "../src/lib/review/category-admin";
@@ -12,6 +12,7 @@ import { loadRuleViews, loadTxnViews, reviewBadgeCount } from "../src/lib/review
 import { applyRules } from "../src/lib/rules/apply";
 import { prismaRulesStore } from "../src/lib/rules/prisma-store";
 import { lockMonth } from "../src/lib/snapshots";
+import { systemScope } from "../src/lib/system/scope";
 import { UnknownTenantError, findShopTenant, getShopTenant, getTenant, listTenants } from "../src/lib/tenant";
 import { parseTenantArg, requireShopArg, scriptTenant } from "./lib/tenant-arg";
 import { MONTH, tenantHarness } from "./lib/tenant-harness";
@@ -67,6 +68,7 @@ async function main() {
 
   const h = await tenantHarness();
   const { client, shop, other } = h;
+  const of = (t: { id: string }) => systemScope(t.id, client).db; // every shared function runs on its tenant's own client
   const rowsOf = (businessId: string) => client.bankTransaction.findMany({ where: { businessId }, orderBy: { plaidTransactionId: "asc" } });
   try {
     // ---- resolution
@@ -97,39 +99,39 @@ async function main() {
     assert.equal(mine[0].ruleId, shop.ruleId);
     assert.equal(mine[0].categoryId, shop.categoryId);
     // naming the other tenant's rows changes nothing, whether by id or by Plaid id
-    await prismaRulesStore(client, other.id).writePatch(shop.txnIds, { kind: null, categoryId: null, categorySource: "NONE", ruleId: null, pairId: null, reviewStatus: "NEEDS_REVIEW", confirmed: false, normalizedMerchant: null });
+    await prismaRulesStore(of(other), other.id).writePatch(shop.txnIds, { kind: null, categoryId: null, categorySource: "NONE", ruleId: null, pairId: null, reviewStatus: "NEEDS_REVIEW", confirmed: false, normalizedMerchant: null });
     assert.deepEqual(await rowsOf(shop.id), mine);
-    assert.equal((await applyRules(prismaRulesStore(client, other.id), { plaidTransactionIds: ["txn-shop-0"] })).considered, 0);
-    await applyRules(prismaRulesStore(client, other.id), { all: true });
+    assert.equal((await applyRules(prismaRulesStore(of(other), other.id), { plaidTransactionIds: ["txn-shop-0"] })).considered, 0);
+    await applyRules(prismaRulesStore(of(other), other.id), { all: true });
     assert.deepEqual(await rowsOf(shop.id), mine);
 
     // ---- reads return only the asking tenant's data
     for (const [t, not] of [[shop, other], [other, shop]]) {
-      assert.deepEqual((await loadTxnViews(client, t.id)).map((v) => v.id).sort(), [...t.txnIds].sort());
-      const categories = new Set((await loadCategoryOptions(client, t.id)).map((c) => c.id));
+      assert.deepEqual((await loadTxnViews(of(t), t.id)).map((v) => v.id).sort(), [...t.txnIds].sort());
+      const categories = new Set((await loadCategoryOptions(of(t), t.id)).map((c) => c.id));
       assert.ok(categories.has(t.categoryId) && !categories.has(not.categoryId));
-      assert.deepEqual((await loadRuleViews(client, t.id)).map((r) => r.id), [t.ruleId]);
-      assert.equal(await reviewBadgeCount(client, t.id), 1);
-      const revenue = await loadMonthRevenue({ businessId: t.id, timezone: "America/Denver", month: MONTH });
+      assert.deepEqual((await loadRuleViews(of(t), t.id)).map((r) => r.id), [t.ruleId]);
+      assert.equal(await reviewBadgeCount(of(t), t.id), 1);
+      const revenue = await loadMonthRevenue(of(t), { businessId: t.id, timezone: "America/Denver", month: MONTH });
       assert.equal(revenue.grossSales.total, t.cloverCents);
-      const report = JSON.stringify(await buildLiveReport({ id: t.id, timezone: "America/Denver", salesTaxInRevenue: false }, MONTH));
+      const report = JSON.stringify(await buildLiveReport(of(t), { id: t.id, timezone: "America/Denver", salesTaxInRevenue: false }, MONTH));
       assert.ok(report.includes(String(t.cloverCents)), "own revenue is in the report");
       assert.ok(!report.includes(String(not.cloverCents)) && !report.includes(not.categoryId), "nothing of the other tenant's");
     }
 
     // ---- the review screens' store, handed the other tenant's ids
-    const store = prismaClassifyStore(client, other.id, "test");
+    const store = prismaClassifyStore(of(other), other.id, "test");
     assert.equal(await store.getTxn(shop.txnIds[0]), null);
     assert.equal(await store.getRule(shop.ruleId), null);
     await assert.rejects(store.setTxnState(shop.txnIds[0], { kind: null, categoryId: null, categorySource: "MANUAL", ruleId: null, pairId: null, reviewStatus: "REVIEWED", confirmed: true }), /not found/);
-    assert.equal((await renameCategory(client, other.id, "test", shop.categoryId, "Taken over")).ok, false);
-    assert.equal((await moveToGroup(client, other.id, "test", other.categoryId, shop.groupId)).ok, false);
-    assert.equal((await addCategory(client, other.id, "test", { name: "Sneaky", groupId: shop.groupId, treatment: "PNL_EXPENSE", nonPlKind: null })).ok, false);
+    assert.equal((await renameCategory(of(other), other.id, "test", shop.categoryId, "Taken over")).ok, false);
+    assert.equal((await moveToGroup(of(other), other.id, "test", other.categoryId, shop.groupId)).ok, false);
+    assert.equal((await addCategory(of(other), other.id, "test", { name: "Sneaky", groupId: shop.groupId, treatment: "PNL_EXPENSE", nonPlKind: null })).ok, false);
     assert.deepEqual(await rowsOf(shop.id), mine);
 
     // ---- the same month and the same job name are separate per tenant
-    const a = await lockMonth({ businessId: shop.id, month: MONTH, data: { who: "shop" }, inputsHash: "a" });
-    const b = await lockMonth({ businessId: other.id, month: MONTH, data: { who: "other" }, inputsHash: "b" });
+    const a = await lockMonth(of(shop), { businessId: shop.id, month: MONTH, data: { who: "shop" }, inputsHash: "a" });
+    const b = await lockMonth(of(other), { businessId: other.id, month: MONTH, data: { who: "other" }, inputsHash: "b" });
     assert.ok(a.created && b.created);
     assert.deepEqual(b.snapshot.dataJson, { who: "other" });
     assert.equal(await claimLock(shop.id, "sync", "10 minutes"), true);

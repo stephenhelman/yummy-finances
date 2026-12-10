@@ -3,9 +3,8 @@ import Link from "next/link";
 import { ClassifyForm } from "@/components/review/classify-form";
 import { LockedNote, Notice, PendingNotice, TxnDetails } from "@/components/review/txn-card";
 import { tenantPath } from "@/lib/paths";
-import { requireTenant } from "@/lib/request-tenant";
+import { requireTenant } from "@/lib/system/request-tenant";
 import { currentMonth } from "@/lib/dates";
-import { db } from "@/lib/db";
 import { monthLabel } from "@/lib/format";
 import { classificationIsReady } from "@/lib/review/gate";
 import { prismaClassifyStore } from "@/lib/review/prisma-store";
@@ -21,11 +20,11 @@ type Params = Promise<Record<string, string | string[] | undefined>>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 export default async function ReviewPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Params }) {
-  const { business, member: { actor } } = await requireTenant((await params).slug, "VIEWER");
+  const { business, scope, member: { actor } } = await requireTenant((await params).slug, "VIEWER");
   const undoLastOne = undoAction.bind(null, business.slug);
   const sp = await searchParams;
 
-  if (!(await classificationIsReady(business.id))) {
+  if (!(await classificationIsReady(scope.db, business.id))) {
     return (
       <>
         <h1>Review</h1>
@@ -34,14 +33,14 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
     );
   }
 
-  const [all, categories] = await Promise.all([loadTxnViews(db, business.id, { reviewOnly: true }), loadCategories(db, business.id)]);
+  const [all, categories] = await Promise.all([loadTxnViews(scope.db, business.id, { reviewOnly: true }), loadCategories(scope.db, business.id)]);
   const cur = currentMonth(new Date(), business.timezone);
   const queue = reviewQueue(all, queueSince(cur));
   const counts = monthCounts(queue);
   const month = reviewMonth(counts, one(sp.month), cur);
   const items = queue.filter((t) => t.month === month);
   const txn = pickNext(items, one(sp.after));
-  const undo = await describeUndo(prismaClassifyStore(db, business.id, actor));
+  const undo = await describeUndo(prismaClassifyStore(scope.db, business.id, actor));
   const here = tenantPath(business.slug, `/review?month=${month}`);
   const otherMonth = counts.find((c) => c.month !== month);
   const chips = counts.some((c) => c.month === month) ? counts : [{ month, count: 0, cents: 0 }, ...counts];

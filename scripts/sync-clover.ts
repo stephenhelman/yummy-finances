@@ -5,6 +5,7 @@ import "dotenv/config";
 import { db } from "../src/lib/db";
 import { syncCloverMonth } from "../src/lib/clover/sync";
 import { monthBounds } from "../src/lib/dates";
+import { systemScope } from "../src/lib/system/scope";
 import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
@@ -13,7 +14,8 @@ async function main() {
   console.log(`DB host: ${new URL(process.env.DATABASE_URL ?? "").host}`);
 
   const business = await scriptTenant(db, { shopOnly: "it uses the Clover credentials in env, which are the shop's" });
-  const report = await syncCloverMonth({ businessId: business.id, timezone: business.timezone, month });
+  const tenant = systemScope(business.id).db;
+  const report = await syncCloverMonth(tenant, { businessId: business.id, timezone: business.timezone, month });
   console.log(`\nSync target ${report.month} (${report.timezone}), tenders: ${report.tenders}`);
   for (const m of report.months) {
     const p = m.payments, r = m.refunds;
@@ -30,11 +32,11 @@ async function main() {
   // Stored state for the target month, by saleTime (what month assignment uses).
   const { start, end } = monthBounds(month, business.timezone);
   const window = { businessId: business.id, saleTime: { gte: start, lt: end } };
-  const byResult = await db.cloverPayment.groupBy({ by: ["result"], where: window, _count: true });
+  const byResult = await tenant.cloverPayment.groupBy({ by: ["result"], where: window, _count: true });
   console.log(`\nStored payments in ${month} by saleTime:`, byResult.map((r) => `${r.result}=${r._count}`).join("  "));
-  const bySource = await db.cloverPayment.groupBy({ by: ["saleTimeSource"], where: window, _count: true });
+  const bySource = await tenant.cloverPayment.groupBy({ by: ["saleTimeSource"], where: window, _count: true });
   console.log("  saleTime source:", bySource.map((r) => `${r.saleTimeSource}=${r._count}`).join("  "));
-  const offline = await db.cloverPayment.findMany({
+  const offline = await tenant.cloverPayment.findMany({
     where: { ...window, clientCreatedTime: { not: null } },
     select: { createdTime: true, saleTime: true, amountCents: true, tipCents: true, result: true, saleTimeSource: true },
   });

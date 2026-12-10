@@ -1,8 +1,8 @@
-import { db } from "@/lib/db";
+import type { PrismaClient } from "@/generated/prisma/client";
 import { ClassificationPendingError, requireClassification } from "@/lib/rules/readiness";
 
 /** True when classification has been backfilled. Every screen that reads kind / category / review status goes through this. */
-export async function classificationIsReady(businessId: string): Promise<boolean> {
+export async function classificationIsReady(db: Pick<PrismaClient, "auditLog">, businessId: string): Promise<boolean> {
   try {
     await requireClassification(db, businessId);
     return true;

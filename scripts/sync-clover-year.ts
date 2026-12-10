@@ -8,6 +8,7 @@ import { db } from "../src/lib/db";
 import { syncCloverMonth, LOOKBACK_MONTHS } from "../src/lib/clover/sync";
 import { checkGuard } from "../src/lib/predeploy-guard";
 import { monthBounds } from "../src/lib/dates";
+import { systemScope } from "../src/lib/system/scope";
 import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
@@ -19,11 +20,12 @@ async function main() {
   console.log(`Target ${g.target}, endpoint ${g.endpoint}; year ${year}`);
 
   const business = await scriptTenant(db, { shopOnly: "it uses the Clover credentials in env, which are the shop's" });
+  const tenant = systemScope(business.id).db;
   const step = LOOKBACK_MONTHS + 1;
   const targets = Array.from({ length: Math.ceil(12 / step) }, (_, i) => `${year}-${String((i + 1) * step).padStart(2, "0")}`);
   const totals = { payments: 0, refunds: 0, orders: 0, created: 0 };
   for (const month of targets) {
-    const r = await syncCloverMonth({ businessId: business.id, timezone: business.timezone, month, maxOrdersById: Infinity });
+    const r = await syncCloverMonth(tenant, { businessId: business.id, timezone: business.timezone, month, maxOrdersById: Infinity });
     for (const m of r.months) {
       totals.payments += m.payments.fetched; totals.refunds += m.refunds.fetched; totals.orders += m.orders?.fetched ?? 0;
       totals.created += m.payments.created + m.refunds.created + (m.orders?.created ?? 0);
@@ -38,8 +40,8 @@ async function main() {
     const month = `${year}-${String(m).padStart(2, "0")}`;
     const { start, end } = monthBounds(month, business.timezone);
     const [p, r] = await Promise.all([
-      db.cloverPayment.aggregate({ where: { businessId: business.id, saleTime: { gte: start, lt: end }, result: "SUCCESS", excluded: false }, _count: { _all: true }, _sum: { amountCents: true, taxCents: true } }),
-      db.cloverRefund.count({ where: { businessId: business.id, saleTime: { gte: start, lt: end } } }),
+      tenant.cloverPayment.aggregate({ where: { businessId: business.id, saleTime: { gte: start, lt: end }, result: "SUCCESS", excluded: false }, _count: { _all: true }, _sum: { amountCents: true, taxCents: true } }),
+      tenant.cloverRefund.count({ where: { businessId: business.id, saleTime: { gte: start, lt: end } } }),
     ]);
     console.log(`  ${month}  ${String(p._count._all).padStart(5)} payments  $${(((p._sum.amountCents ?? 0) - (p._sum.taxCents ?? 0)) / 100).toFixed(2).padStart(10)} before tax  ${String(r).padStart(3)} refunds`);
   }

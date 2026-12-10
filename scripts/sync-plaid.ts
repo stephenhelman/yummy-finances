@@ -5,20 +5,22 @@ import { db } from "../src/lib/db";
 import { getPlaid } from "../src/lib/plaid";
 import { PLAID_DAYS_REQUESTED } from "../src/lib/plaid-config";
 import { syncPlaidItem } from "../src/lib/plaid/sync";
+import { systemScope, type TenantScope } from "../src/lib/system/scope";
 import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
   console.log(`DB host: ${new URL(process.env.DATABASE_URL ?? "").host}`);
   const { env } = getPlaid();
   const business = await scriptTenant(db);
-  const items = await db.plaidItem.findMany({ where: { businessId: business.id, environment: env }, orderBy: { createdAt: "asc" } });
+  const scope = systemScope(business.id);
+  const items = await scope.banks.list(env);
   if (!items.length) throw new Error(`No ${env} Plaid Item is connected`);
 
   let failed = 0;
   for (const item of items) {
     console.log(`\n=== ${item.institutionName ?? "bank"} (${item.id}) ===`);
     try {
-      await syncOne(business.id, item.id, env);
+      await syncOne(scope, item.id, env);
     } catch (e) {
       failed++;
       console.error("FAILED:", (e as Error).message);
@@ -27,11 +29,12 @@ async function main() {
   if (failed) process.exitCode = 1;
 }
 
-async function syncOne(businessId: string, itemId: string, env: string) {
-  const business = { id: businessId };
+async function syncOne(scope: TenantScope, itemId: string, env: string) {
+  const business = { id: scope.businessId };
+  const { db } = scope; // this tenant only
   const item = { id: itemId };
-  const r = await syncPlaidItem(item.id);
-  const fresh = await db.plaidItem.findUniqueOrThrow({ where: { id: item.id } });
+  const r = await syncPlaidItem(scope, item.id);
+  const fresh = (await scope.banks.find(item.id))!;
   console.log(`Item: ${fresh.institutionName ?? "bank"} (${env})  status=${r.itemStatus}${fresh.lastErrorCode ? `  error=${fresh.lastErrorCode}` : ""}`);
 
   if (r.outcome === "skipped") {

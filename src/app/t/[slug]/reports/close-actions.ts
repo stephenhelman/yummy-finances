@@ -3,9 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { tenantPath } from "@/lib/paths";
-import { requireTenant } from "@/lib/request-tenant";
+import { requireTenant } from "@/lib/system/request-tenant";
 import type { Tenant } from "@/lib/tenant";
-import { claimLock, releaseLock } from "@/lib/job-lock";
+import type { TenantDb } from "@/lib/system/tenant-db";
+import { claimLock, releaseLock } from "@/lib/system/job-lock";
 import { classificationIsReady, withMessage } from "@/lib/review/gate";
 import { lockEligibility } from "@/lib/report/close";
 import { lockAndSend, resend, sendTest, type CloseResult } from "@/lib/report/close-month";
@@ -23,16 +24,16 @@ const month = (f: FormData, reports: string) => {
   return m;
 };
 
-async function run(slug: string, formData: FormData, name: string, fn: (ctx: { deps: ReturnType<typeof prismaCloseDeps>; m: string; business: Tenant }) => Promise<CloseResult>, done: string, back?: (m: string) => string): Promise<never> {
-  const { business, member: { actor } } = await requireTenant(slug, "ADMIN");
+async function run(slug: string, formData: FormData, name: string, fn: (ctx: { db: TenantDb; deps: ReturnType<typeof prismaCloseDeps>; m: string; business: Tenant }) => Promise<CloseResult>, done: string, back?: (m: string) => string): Promise<never> {
+  const { business, scope, member: { actor } } = await requireTenant(slug, "ADMIN");
   const reports = tenantPath(business.slug, "/reports");
   const m = month(formData, reports);
   const target = back ? back(m) : `${reports}/${m}`;
-  if (!(await classificationIsReady(business.id))) redirect(withMessage(target, "error", "Transactions haven't been categorized yet."));
+  if (!(await classificationIsReady(scope.db, business.id))) redirect(withMessage(target, "error", "Transactions haven't been categorized yet."));
   if (!(await claimLock(business.id, `${name}:${m}`, "10 minutes"))) redirect(withMessage(target, "error", "That is already running. Give it a minute."));
   let result: CloseResult;
   try {
-    result = await fn({ deps: prismaCloseDeps(business, actor), m, business });
+    result = await fn({ db: scope.db, deps: prismaCloseDeps(scope.db, business, actor), m, business });
   } finally {
     await releaseLock(business.id, `${name}:${m}`);
   }
@@ -42,13 +43,13 @@ async function run(slug: string, formData: FormData, name: string, fn: (ctx: { d
 }
 
 export async function lockAndSendAction(slug: string, formData: FormData): Promise<void> {
-  await run(slug, formData, "lock-send", async ({ deps, m, business }) => {
+  await run(slug, formData, "lock-send", async ({ db, deps, m, business }) => {
     // the confirm step shows the warnings: the post must say they were read, whenever there are any
     const snap = await deps.getSnapshot(m);
     if (snap?.status !== "LOCKED") {
       const elig = lockEligibility(m, new Date(), business.timezone);
       if (!elig.ok) return { ok: false, code: "not_eligible", message: elig.reason };
-      const report = await buildLiveReport(business, m);
+      const report = await buildLiveReport(db, business, m);
       if (report.warnings.length && formData.get("ack") !== "1") return { ok: false, code: "blocked", message: "Tick the box to say you've read the warnings, then lock." };
     }
     return lockAndSend(deps, m, { actor: "admin" });
@@ -68,20 +69,20 @@ export async function sendTestAction(slug: string, formData: FormData): Promise<
  * email. All months are checked before any is locked (see src/lib/report/file-months.ts); the form must acknowledge warnings per month.
  */
 export async function fileMonthsAction(slug: string, formData: FormData): Promise<void> {
-  const { business, member: { actor } } = await requireTenant(slug, "ADMIN");
+  const { business, scope, member: { actor } } = await requireTenant(slug, "ADMIN");
   const reports = tenantPath(business.slug, "/reports");
   const from = String(formData.get("from") ?? ""), to = String(formData.get("to") ?? "");
   const back = `${reports}/file-past?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
   const months = monthRange(from, to);
   if (typeof months === "string") redirect(withMessage(`${reports}/file-past`, "error", months));
 
-  if (!(await classificationIsReady(business.id))) redirect(withMessage(back, "error", "Transactions haven't been categorized yet."));
+  if (!(await classificationIsReady(scope.db, business.id))) redirect(withMessage(back, "error", "Transactions haven't been categorized yet."));
   if (!(await claimLock(business.id, "file-past-months", "15 minutes"))) redirect(withMessage(back, "error", "Filing is already running. Give it a minute, then check the Reports list."));
 
   let result: Awaited<ReturnType<typeof fileMonths>>;
   try {
     const acknowledged = new Set(formData.getAll("ack").map(String));
-    result = await fileMonths(prismaFileDeps(business, actor), months, { acknowledged });
+    result = await fileMonths(prismaFileDeps(scope.db, business, actor), months, { acknowledged });
   } finally {
     await releaseLock(business.id, "file-past-months");
   }

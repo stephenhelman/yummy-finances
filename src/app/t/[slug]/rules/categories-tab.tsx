@@ -1,6 +1,6 @@
 import { formatCents } from "@/lib/money";
 import { tenantPath } from "@/lib/paths";
-import { db } from "@/lib/db";
+import type { TenantDb } from "@/lib/system/tenant-db";
 import { NON_PL_KIND_CHOICES, TREATMENT_LABEL } from "@/lib/review/category-rules";
 import { previewMerge } from "@/lib/review/category-admin";
 import type { CategoryOption } from "@/lib/review/choices";
@@ -28,7 +28,7 @@ function Arrow({ slug, action, id, dir, label }: { slug: string; action: (f: For
   );
 }
 
-export async function CategoriesTab({ slug, businessId, year, merge }: { slug: string; businessId: string; year: string; merge: string | undefined }) {
+export async function CategoriesTab({ db, slug, businessId, year, merge }: { db: TenantDb; slug: string; businessId: string; year: string; merge: string | undefined }) {
   const [cats, groups, stats] = await Promise.all([loadCategories(db, businessId), loadGroups(db, businessId), loadCategoryStats(db, businessId, year)]);
   const active = cats.filter((c) => !c.archived);
   const archived = cats.filter((c) => c.archived);

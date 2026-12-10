@@ -5,7 +5,7 @@
 // shell variables, as for db:deploy: a value that came from .env is not accepted.
 import { config } from "dotenv";
 import { createInterface } from "node:readline/promises";
-import { bootstrapTenants } from "../src/lib/bootstrap-tenants";
+import { bootstrapTenants } from "../src/lib/system/bootstrap-tenants";
 import { db } from "../src/lib/db";
 import { adminEmails } from "../src/lib/env";
 import { checkGuard } from "../src/lib/predeploy-guard";

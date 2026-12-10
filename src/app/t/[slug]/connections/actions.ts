@@ -2,15 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { tenantPath } from "@/lib/paths";
-import { requireTenant } from "@/lib/request-tenant";
-import { db } from "@/lib/db";
+import { requireTenant } from "@/lib/system/request-tenant";
 
 /** Include/exclude an account from syncing. Marks the choice as the user's so refreshes never undo it. */
 export async function setAccountIncluded(slug: string, formData: FormData): Promise<void> {
-  const { business } = await requireTenant(slug, "ADMIN");
+  const { business, scope } = await requireTenant(slug, "ADMIN");
   const accountId = String(formData.get("accountId") ?? "");
   const included = formData.get("included") === "true";
-  const { count } = await db.bankAccount.updateMany({
+  const { count } = await scope.db.bankAccount.updateMany({
     where: { id: accountId, businessId: business.id },
     data: { included, includedSetByUser: true },
   });

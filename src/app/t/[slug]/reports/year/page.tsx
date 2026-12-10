@@ -4,7 +4,7 @@ import { PendingNotice } from "@/components/review/txn-card";
 import { TrendChart } from "@/components/trend-chart";
 import { YearTableView } from "@/components/year-table";
 import { tenantPath } from "@/lib/paths";
-import { requireTenant } from "@/lib/request-tenant";
+import { requireTenant } from "@/lib/system/request-tenant";
 import { currentMonth } from "@/lib/dates";
 import { monthLabel } from "@/lib/format";
 import { formatCents } from "@/lib/money";
@@ -17,7 +17,7 @@ export const maxDuration = 120;
 type Params = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function YearPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Params }) {
-  const { business } = await requireTenant((await params).slug, "VIEWER");
+  const { business, scope } = await requireTenant((await params).slug, "VIEWER");
   const reports = tenantPath(business.slug, "/reports");
   const sp = await searchParams;
   const thisYear = currentMonth(new Date(), business.timezone).slice(0, 4);
@@ -25,7 +25,7 @@ export default async function YearPage({ params, searchParams }: { params: Promi
   const year = asked && /^20\d\d$/.test(asked) && asked <= thisYear && asked >= "2024" ? asked : thisYear;
   const years = Array.from({ length: Number(thisYear) - 2024 + 1 }, (_, i) => String(Number(thisYear) - i));
 
-  if (!(await classificationIsReady(business.id))) {
+  if (!(await classificationIsReady(scope.db, business.id))) {
     return (
       <>
         <h1>Year to date</h1>
@@ -33,7 +33,7 @@ export default async function YearPage({ params, searchParams }: { params: Promi
       </>
     );
   }
-  const { table, chart, hasLastYear } = await loadYear(business, year);
+  const { table, chart, hasLastYear } = await loadYear(scope.db, business, year);
   const c = table.cash;
   const last = table.columns.at(-1);
 

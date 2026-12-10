@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { Notice, PendingNotice } from "@/components/review/txn-card";
 import { ReportView, ReportWarnings } from "@/components/report-view";
 import { tenantPath } from "@/lib/paths";
-import { requireTenant } from "@/lib/request-tenant";
+import { requireTenant } from "@/lib/system/request-tenant";
 import { monthLabel } from "@/lib/format";
 import { classificationIsReady } from "@/lib/review/gate";
 import { lockEligibility } from "@/lib/report/close";
@@ -18,11 +18,11 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 
 export default async function ReportMonthPage({ params, searchParams }: { params: Promise<{ slug: string; month: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { slug, month } = await params;
-  const { business } = await requireTenant(slug, "VIEWER");
+  const { business, scope } = await requireTenant(slug, "VIEWER");
   const reports = tenantPath(business.slug, "/reports");
   const sp = await searchParams;
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) notFound();
-  if (!(await classificationIsReady(business.id))) {
+  if (!(await classificationIsReady(scope.db, business.id))) {
     return (
       <>
         <h1>{monthLabel(month, true)}</h1>
@@ -30,7 +30,7 @@ export default async function ReportMonthPage({ params, searchParams }: { params
       </>
     );
   }
-  const { report, source, status, lockedAt, emailSentAt, filedAt } = await loadReport(business, month);
+  const { report, source, status, lockedAt, emailSentAt, filedAt } = await loadReport(scope.db, business, month);
   const elig = lockEligibility(month, new Date(), business.timezone);
 
   return (

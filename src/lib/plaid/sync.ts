@@ -1,5 +1,5 @@
-import { db } from "@/lib/db";
 import { currentMonth } from "@/lib/dates";
+import type { TenantScope } from "@/lib/system/scope";
 import { checkItemHealth, getPlaid, plaidErrorSummary, refreshAccounts } from "@/lib/plaid";
 import { PlaidItemUnusableError, unlockItemToken } from "@/lib/plaid-item";
 import { applyRules, type ApplyResult } from "@/lib/rules/apply";
@@ -287,14 +287,15 @@ export async function runSync(args: {
 const toDate = (d: string) => new Date(`${d}T00:00:00Z`);
 const toDay = (d: Date) => d.toISOString().slice(0, 10);
 
-function prismaStore(item: { id: string; businessId: string }): SyncStore {
+function prismaStore(scope: TenantScope, item: { id: string; businessId: string }): SyncStore {
+  const { db } = scope;
   return {
     async accountIds() {
       const rows = await db.bankAccount.findMany({ where: { plaidItemId: item.id }, select: { id: true, plaidAccountId: true } });
       return new Map(rows.map((r) => [r.plaidAccountId, r.id]));
     },
     async refreshAccounts() {
-      await refreshAccounts(item.id);
+      await refreshAccounts(scope, item.id);
     },
     async loadExisting(ids) {
       const out = new Map<string, ExistingTxn>();
@@ -371,7 +372,7 @@ function prismaStore(item: { id: string; businessId: string }): SyncStore {
       }
     },
     async commitCursor(cursor, at) {
-      await db.plaidItem.update({ where: { id: item.id }, data: { cursor, lastSyncAt: at } });
+      await scope.banks.update(item.id, { cursor, lastSyncAt: at });
     },
   };
 }
@@ -385,10 +386,10 @@ export type ItemSyncResult =
  * Syncs one Plaid Item. Health is checked first: LOGIN_REQUIRED/ERROR skip the sync. A consent that
  * is merely expiring soon (PENDING_EXPIRATION) still works, so it does not block syncing.
  */
-export async function syncPlaidItem(itemId: string, now = new Date()): Promise<ItemSyncResult> {
+export async function syncPlaidItem(scope: TenantScope, itemId: string, now = new Date()): Promise<ItemSyncResult> {
   let health;
   try {
-    health = await checkItemHealth(itemId, now);
+    health = await checkItemHealth(scope, itemId, now);
   } catch (e) {
     // Foreign-environment or undecryptable Item (normal after copying a DB between environments): skip cleanly.
     if (e instanceof PlaidItemUnusableError) return { outcome: "skipped", itemStatus: "UNUSABLE", errorCode: e.code, message: e.message };
@@ -398,7 +399,8 @@ export async function syncPlaidItem(itemId: string, now = new Date()): Promise<I
     return { outcome: "skipped", itemStatus: health.status, errorCode: health.errorCode };
   }
 
-  const item = await db.plaidItem.findUniqueOrThrow({ where: { id: itemId }, include: { business: true } });
+  const item = (await scope.banks.find(itemId))!; // checkItemHealth refused anything that is not this tenant's
+  const { timezone } = await scope.settings.get();
   const { client, env } = getPlaid();
   const accessToken = unlockItemToken(item, env);
 
@@ -416,10 +418,10 @@ export async function syncPlaidItem(itemId: string, now = new Date()): Promise<I
     const out = await runSync({
       startCursor: item.cursor ?? "",
       fetchPage,
-      store: prismaStore(item),
+      store: prismaStore(scope, item),
       now,
-      openMonth: currentMonth(now, item.business.timezone),
-      afterCommit: (ids) => applyRules(prismaRulesStore(db, item.businessId), { plaidTransactionIds: ids }),
+      openMonth: currentMonth(now, timezone),
+      afterCommit: (ids) => applyRules(prismaRulesStore(scope.db, item.businessId), { plaidTransactionIds: ids }),
     });
     return out.status === "not_ready" ? { outcome: "not_ready", itemStatus: health.status } : { outcome: "synced", itemStatus: health.status, ...out };
   } catch (e) {

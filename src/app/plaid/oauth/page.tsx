@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { requireSignedIn } from "@/lib/auth";
+import { requireSignedIn } from "@/lib/system/auth";
 import { OAuthResume } from "./oauth-resume";
 
 export const metadata: Metadata = { title: "Finishing bank connection" };

@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { upgradedSession } from "@/lib/access";
-import { db } from "@/lib/db";
 import { isDevAuthBypass } from "@/lib/dev-auth";
-import { LAST_TENANT_COOKIE } from "@/lib/home";
+import { sessionUpgrade } from "@/lib/system/entry";
+import { LAST_TENANT_COOKIE } from "@/lib/system/home";
 import { SESSION_COOKIE, sessionCookieOptions, signSession, verifySessionToken } from "@/lib/session";
 
 // Optimistic gate only: unauthenticated visitors are redirected to /login.
@@ -27,7 +26,7 @@ export async function proxy(request: NextRequest) {
   rememberTenant(request, response);
   if (!session.uid) {
     try {
-      const upgraded = await upgradedSession(db, session);
+      const upgraded = await sessionUpgrade(session);
       if (upgraded) response.cookies.set(SESSION_COOKIE, await signSession(upgraded), sessionCookieOptions(Math.max(0, upgraded.exp - Math.floor(Date.now() / 1000))));
     } catch {
       // never lock anyone out over this: requireMember() decides access, and the next request tries again

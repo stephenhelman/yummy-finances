@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { BootstrapRefused, bootstrapTenants } from "@/lib/bootstrap-tenants";
+import { BootstrapRefused } from "@/lib/system/bootstrap-tenants";
+import { runBootstrap } from "@/lib/system/jobs-context";
 import { rejectUnlessCron } from "@/lib/cron";
-import { db } from "@/lib/db";
 import { adminEmails } from "@/lib/env";
 
 // Creates the first users, shop memberships and bank ownership (src/lib/bootstrap-tenants.ts). Runs inside the deployed
@@ -14,7 +14,7 @@ export async function POST(request: Request) {
   if (denied) return denied;
   try {
     const body: unknown = await request.json().catch(() => null);
-    const report = await bootstrapTenants(db, body, { allowed: adminEmails(), actor: "bootstrap" });
+    const report = await runBootstrap(body, { allowed: adminEmails(), actor: "bootstrap" });
     return NextResponse.json({ ok: true, ...report });
   } catch (e) {
     if (e instanceof BootstrapRefused) return NextResponse.json({ ok: false, error: e.message }, { status: 400 });

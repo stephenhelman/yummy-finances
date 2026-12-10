@@ -1,19 +1,18 @@
 import { AdminNav } from "@/components/admin-nav";
 import { tenantPath } from "@/lib/paths";
-import { requireTenant } from "@/lib/request-tenant";
+import { requireTenant } from "@/lib/system/request-tenant";
 import { currentMonth } from "@/lib/dates";
-import { db } from "@/lib/db";
 import { isDevAuthBypass } from "@/lib/dev-auth";
 import { classificationIsReady } from "@/lib/review/gate";
 import { reviewBadgeCount } from "@/lib/review/queries";
 import { queueSince } from "@/lib/review/view";
 
 export default async function TenantLayout({ children, params }: { children: React.ReactNode; params: Promise<{ slug: string }> }) {
-  const { business } = await requireTenant((await params).slug, "VIEWER");
+  const { business, scope } = await requireTenant((await params).slug, "VIEWER");
   // The badge is a convenience: a failure here must never take the page down.
   const reviewCount = await (async () => {
     try {
-      return (await classificationIsReady(business.id)) ? await reviewBadgeCount(db, business.id, queueSince(currentMonth(new Date(), business.timezone))) : null;
+      return (await classificationIsReady(scope.db, business.id)) ? await reviewBadgeCount(scope.db, business.id, queueSince(currentMonth(new Date(), business.timezone))) : null;
     } catch {
       return null;
     }

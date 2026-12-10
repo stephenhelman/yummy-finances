@@ -1,6 +1,7 @@
-import { Prisma } from "@/generated/prisma/client";
+import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import type { MonthSnapshot } from "@/generated/prisma/client";
-import { db } from "@/lib/db";
+
+type Client = Pick<PrismaClient, "monthSnapshot">;
 
 export type LockResult = {
   snapshot: MonthSnapshot;
@@ -15,7 +16,7 @@ const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
  * if the month is already LOCKED the existing snapshot is returned untouched,
  * even if the new data differs. (The DB trigger enforces the same rule.)
  */
-export async function lockMonth(args: {
+export async function lockMonth(db: Client, args: {
   businessId: string;
   month: string;
   data: Prisma.InputJsonValue;
@@ -58,6 +59,7 @@ export async function lockMonth(args: {
 
 /** Delivery-state updates are the only writes allowed on a locked snapshot. */
 export async function recordDelivery(
+  db: Client,
   snapshotId: string,
   delivery: { pdfBlobKey?: string; emailSentAt?: Date; emailId?: string },
 ): Promise<void> {

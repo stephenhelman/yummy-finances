@@ -2,13 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Notice, PendingNotice } from "@/components/review/txn-card";
 import { tenantPath } from "@/lib/paths";
-import { requireTenant } from "@/lib/request-tenant";
+import { requireTenant } from "@/lib/system/request-tenant";
 import { currentMonth } from "@/lib/dates";
 import { CategoriesTab } from "./categories-tab";
-import { db } from "@/lib/db";
 import { pickableGroups, type CategoryOption } from "@/lib/review/choices";
 import { classificationIsReady } from "@/lib/review/gate";
 import { loadCategories, loadPeople, loadRuleViews, type PersonView, type RuleView } from "@/lib/review/queries";
+import type { TenantDb } from "@/lib/system/tenant-db";
 import { kindLabel } from "@/lib/review/view";
 import { formatCents } from "@/lib/money";
 import { changeRuleAction, confirmRuleAction, labelRecipientAction, setRuleActiveAction } from "./actions";
@@ -19,13 +19,13 @@ type Params = Promise<Record<string, string | string[] | undefined>>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
 
 export default async function RulesPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Params }) {
-  const { business } = await requireTenant((await params).slug, "VIEWER");
+  const { business, scope } = await requireTenant((await params).slug, "VIEWER");
   const here = tenantPath(business.slug, "/rules");
   const sp = await searchParams;
   const t = one(sp.tab);
   const tab = t === "people" ? "people" : t === "categories" ? "categories" : "rules";
 
-  if (!(await classificationIsReady(business.id))) {
+  if (!(await classificationIsReady(scope.db, business.id))) {
     return (
       <>
         <h1>Rules</h1>
@@ -33,7 +33,7 @@ export default async function RulesPage({ params, searchParams }: { params: Prom
       </>
     );
   }
-  const categories = await loadCategories(db, business.id);
+  const categories = await loadCategories(scope.db, business.id);
 
   return (
     <>
@@ -44,16 +44,16 @@ export default async function RulesPage({ params, searchParams }: { params: Prom
         <Link href={`${here}?tab=categories`} aria-current={tab === "categories" ? "page" : undefined}>Categories</Link>
       </nav>
       <Notice notice={one(sp.notice)} error={one(sp.error)} />
-      {tab === "rules" ? <RulesTab slug={business.slug} show={one(sp.show)} categories={categories} businessId={business.id} /> : null}
-      {tab === "people" ? <PeopleTab slug={business.slug} categories={categories} businessId={business.id} /> : null}
-      {tab === "categories" ? <CategoriesTab slug={business.slug} businessId={business.id} year={currentMonth(new Date(), business.timezone).slice(0, 4)} merge={one(sp.mergeFrom) && one(sp.mergeTo) ? `${one(sp.mergeFrom)}:${one(sp.mergeTo)}` : undefined} /> : null}
+      {tab === "rules" ? <RulesTab db={scope.db} slug={business.slug} show={one(sp.show)} categories={categories} businessId={business.id} /> : null}
+      {tab === "people" ? <PeopleTab db={scope.db} slug={business.slug} categories={categories} businessId={business.id} /> : null}
+      {tab === "categories" ? <CategoriesTab db={scope.db} slug={business.slug} businessId={business.id} year={currentMonth(new Date(), business.timezone).slice(0, 4)} merge={one(sp.mergeFrom) && one(sp.mergeTo) ? `${one(sp.mergeFrom)}:${one(sp.mergeTo)}` : undefined} /> : null}
     </>
   );
 }
 
 // ---------------------------------------------------------------------------------------------
 
-async function RulesTab({ slug, show, categories, businessId }: { slug: string; show: string | undefined; categories: CategoryOption[]; businessId: string }) {
+async function RulesTab({ db, slug, show, categories, businessId }: { db: TenantDb; slug: string; show: string | undefined; categories: CategoryOption[]; businessId: string }) {
   const all = await loadRuleViews(db, businessId);
   const counts = { all: all.length, unconfirmed: all.filter((r) => r.active && !r.confirmed).length, off: all.filter((r) => !r.active).length };
   const rules = show === "unconfirmed" ? all.filter((r) => r.active && !r.confirmed) : show === "off" ? all.filter((r) => !r.active) : all;
@@ -128,7 +128,7 @@ function RuleCard({ slug, rule, categories, returnTo }: { slug: string; rule: Ru
 
 // ---------------------------------------------------------------------------------------------
 
-async function PeopleTab({ slug, categories, businessId }: { slug: string; categories: CategoryOption[]; businessId: string }) {
+async function PeopleTab({ db, slug, categories, businessId }: { db: TenantDb; slug: string; categories: CategoryOption[]; businessId: string }) {
   const { to, from } = await loadPeople(db, businessId);
   const rank = (xs: PersonView[]) => [...xs].sort((a, b) => Number(!!a.current) - Number(!!b.current)); // unlabeled first, then by total
   return (

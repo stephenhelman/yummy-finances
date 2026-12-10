@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
-import { requireTenant } from "@/lib/request-tenant";
-import { db } from "@/lib/db";
+import { requireTenant } from "@/lib/system/request-tenant";
 import { formatDateTime } from "@/lib/format";
 import { PlaidItemUnusableError, unlockItemToken } from "@/lib/plaid-item";
 import { resolvePlaidEnv } from "@/lib/plaid-config";
@@ -20,7 +19,7 @@ const STATUS: Record<string, { label: string; tone: "ok" | "warn" | "bad"; help:
 };
 
 export default async function ConnectionsPage({ params }: { params: Promise<{ slug: string }> }) {
-  const { business } = await requireTenant((await params).slug, "VIEWER");
+  const { business, scope } = await requireTenant((await params).slug, "VIEWER");
   const toggleAccount = setAccountIncluded.bind(null, business.slug);
 
   let env: string;
@@ -32,17 +31,11 @@ export default async function ConnectionsPage({ params }: { params: Promise<{ sl
     envError = (e as Error).message;
   }
 
-  const items = envError
-    ? []
-    : await db.plaidItem.findMany({
-        where: { businessId: business.id, environment: env },
-        orderBy: { createdAt: "asc" },
-        include: { accounts: { orderBy: { name: "asc" } } },
-      });
+  const items = envError ? [] : await scope.banks.listWithAccounts(env);
   // Expected after copying a DB between environments: rows from another Plaid environment, or
   // encrypted with another key. Say so plainly instead of failing.
-  const otherEnvItems = envError ? [] : await db.plaidItem.findMany({ where: { businessId: business.id, environment: { not: env } }, select: { environment: true, institutionName: true } });
-  const lastSync = await getLastSyncSummary(business.id);
+  const otherEnvItems = envError ? [] : await scope.banks.listOtherEnvironments(env);
+  const lastSync = await getLastSyncSummary(scope.db, business.id);
 
   return (
     <>

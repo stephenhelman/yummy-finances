@@ -3,9 +3,8 @@ import Link from "next/link";
 import { ClassifyForm } from "@/components/review/classify-form";
 import { CurrentClassification, LockedNote, Notice, PendingNotice, TxnDetails } from "@/components/review/txn-card";
 import { tenantPath } from "@/lib/paths";
-import { requireTenant } from "@/lib/request-tenant";
+import { requireTenant } from "@/lib/system/request-tenant";
 import { currentMonth } from "@/lib/dates";
-import { db } from "@/lib/db";
 import { monthLabel } from "@/lib/format";
 import { formatCents } from "@/lib/money";
 import { classificationIsReady } from "@/lib/review/gate";
@@ -20,11 +19,11 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 export default async function TransactionsPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Params }) {
-  const { business } = await requireTenant((await params).slug, "VIEWER");
+  const { business, scope } = await requireTenant((await params).slug, "VIEWER");
   const here = tenantPath(business.slug, "/transactions");
   const sp = await searchParams;
 
-  if (!(await classificationIsReady(business.id))) {
+  if (!(await classificationIsReady(scope.db, business.id))) {
     return (
       <>
         <h1>Transactions</h1>
@@ -36,7 +35,7 @@ export default async function TransactionsPage({ params, searchParams }: { param
   const cur = currentMonth(new Date(), business.timezone);
   const requested = one(sp.month);
   const month = requested && MONTH.test(requested) ? requested : cur;
-  const [rows, categories, accounts] = await Promise.all([loadTxnViews(db, business.id, { month }), loadCategories(db, business.id), loadAccounts(db, business.id)]);
+  const [rows, categories, accounts] = await Promise.all([loadTxnViews(scope.db, business.id, { month }), loadCategories(scope.db, business.id), loadAccounts(scope.db, business.id)]);
 
   const status = one(sp.show); // review | unconfirmed
   const filter = { needsReview: status === "review", unconfirmed: status === "unconfirmed", kind: one(sp.kind), categoryId: one(sp.category), accountId: one(sp.account), q: one(sp.q) };

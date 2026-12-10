@@ -1,7 +1,7 @@
 // The bootstrap of users, memberships and bank ownership, against a throwaway database built from the real migrations.
 import assert from "node:assert/strict";
 import { POST } from "../src/app/api/admin/bootstrap-tenants/route";
-import { BootstrapRefused, bootstrapTenants } from "../src/lib/bootstrap-tenants";
+import { BootstrapRefused, bootstrapTenants } from "../src/lib/system/bootstrap-tenants";
 import { tenantHarness } from "./lib/tenant-harness";
 
 const ADMIN = "admin@example.test";

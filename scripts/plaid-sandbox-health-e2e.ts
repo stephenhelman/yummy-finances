@@ -9,6 +9,7 @@ import { decrypt } from "../src/lib/crypto";
 import { PLAID_DAYS_REQUESTED } from "../src/lib/plaid-config";
 import { checkItemHealth, completeReconnect, connectItem, abandonLink, createLinkToken, createUpdateLinkToken, getPlaid, plaidErrorSummary, refreshAccounts } from "../src/lib/plaid";
 import { removeSandbox } from "./plaid-sandbox-remove";
+import { systemScope } from "../src/lib/system/scope";
 import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
@@ -16,6 +17,7 @@ async function main() {
   assert.equal(env, "sandbox", "sandbox only");
   const business = await scriptTenant(db);
   await removeSandbox(business.id);
+  const scope = systemScope(business.id);
 
   try {
     // --- connect, then check the type-based include defaults
@@ -24,7 +26,7 @@ async function main() {
       initial_products: [Products.Transactions],
       options: { override_username: "user_good", override_password: "pass_good", transactions: { days_requested: PLAID_DAYS_REQUESTED } },
     });
-    const item = await connectItem({ businessId: business.id, publicToken: pt.data.public_token });
+    const item = await connectItem(scope, { publicToken: pt.data.public_token });
     const accounts = await db.bankAccount.findMany({ where: { plaidItemId: item.id } });
     for (const a of accounts) assert.equal(a.included, a.type === "depository" || a.type === "credit", `${a.name} default`);
     assert.ok(accounts.every((a) => !a.includedSetByUser));
@@ -39,7 +41,7 @@ async function main() {
     await db.bankAccount.update({ where: { id: mortgage.id }, data: { included: true, includedSetByUser: true } }); // user includes a loan
     await db.bankAccount.update({ where: { id: savings.id }, data: { included: false } }); // drifted, NOT set by user
     await db.bankAccount.delete({ where: { id: accounts.find((a) => a.subtype === "student")!.id } });
-    const r = await refreshAccounts(item.id);
+    const r = await refreshAccounts(scope, item.id);
     const after = new Map((await db.bankAccount.findMany({ where: { plaidItemId: item.id } })).map((a) => [a.id, a]));
     assert.equal(after.get(checking.id)!.included, false, "user exclusion survives refresh");
     assert.equal(after.get(mortgage.id)!.included, true, "user inclusion survives refresh");
@@ -49,7 +51,7 @@ async function main() {
     console.log(`refresh ok: created ${r.created}, updated ${r.updated}; user choices preserved`);
 
     // --- health: OK
-    let h = await checkItemHealth(item.id);
+    let h = await checkItemHealth(scope, item.id);
     let row = await db.plaidItem.findUniqueOrThrow({ where: { id: item.id } });
     assert.equal(h.status, "OK");
     assert.equal(row.status, "OK");
@@ -60,7 +62,7 @@ async function main() {
     // --- force login required
     const access = decrypt(row.accessTokenEnc);
     await client.sandboxItemResetLogin({ access_token: access });
-    h = await checkItemHealth(item.id);
+    h = await checkItemHealth(scope, item.id);
     row = await db.plaidItem.findUniqueOrThrow({ where: { id: item.id } });
     assert.equal(h.status, "LOGIN_REQUIRED");
     assert.equal(row.status, "LOGIN_REQUIRED");
@@ -68,15 +70,15 @@ async function main() {
     console.log(`after reset_login: status=${row.status} lastErrorCode=${row.lastErrorCode}`);
 
     // --- update-mode token works server-side; normal connect token still refused
-    const upd = await createUpdateLinkToken(business.id, item.id);
+    const upd = await createUpdateLinkToken(scope, item.id);
     assert.ok(upd.startsWith("link-sandbox-"));
     console.log("update-mode link_token created");
     // several banks are allowed, so a connect token is still issued (duplicates are refused at exchange)
-    assert.ok((await createLinkToken(business.id)).startsWith("link-sandbox-"));
+    assert.ok((await createLinkToken(scope)).startsWith("link-sandbox-"));
     await abandonLink(business.id);
 
     // --- completeReconnect is honest: Link not completed, so Plaid still says login required
-    const re = await completeReconnect(business.id, item.id);
+    const re = await completeReconnect(scope, item.id);
     assert.equal(re.status, "LOGIN_REQUIRED", "status is not assumed OK");
     console.log(`completeReconnect without a real Link session -> ${re.status} (not blindly OK)`);
   } finally {
