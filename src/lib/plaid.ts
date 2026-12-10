@@ -86,8 +86,8 @@ const isUniqueViolation = (e: unknown) => (e as { code?: string })?.code === "P2
  * already connected is refused, and an Item we can't keep is removed at Plaid so a non-recyclable
  * slot isn't silently orphaned. `hintInstitutionId` is Link's own report of the chosen bank.
  */
-export async function connectItem(args: { businessId: string; publicToken: string; hintInstitutionId?: string | null }) {
-  const { businessId, publicToken, hintInstitutionId } = args;
+export async function connectItem(args: { businessId: string; publicToken: string; hintInstitutionId?: string | null; ownerUserId?: string | null }) {
+  const { businessId, publicToken, hintInstitutionId, ownerUserId = null } = args;
   const { client, env } = getPlaid();
 
   const result = await runExclusive(exchangeLock(businessId), async () => {
@@ -118,7 +118,7 @@ export async function connectItem(args: { businessId: string; publicToken: strin
         try {
           return await db.$transaction(async (tx) => {
             const item = await tx.plaidItem.create({
-              data: { businessId, plaidItemId, environment: env, accessTokenEnc: encrypt(accessToken), institutionId, institutionName, status: "OK" },
+              data: { businessId, ownerUserId, plaidItemId, environment: env, accessTokenEnc: encrypt(accessToken), institutionId, institutionName, status: "OK" },
             });
             await tx.bankAccount.createMany({
               data: accounts.map((a) => ({
@@ -234,14 +234,26 @@ export async function refreshAccounts(itemId: string): Promise<{ created: number
   return { created, updated };
 }
 
+/** Records whose bank login this is, only if nobody is recorded yet: an owner is never replaced here. */
+async function claimItemOwner(businessId: string, itemId: string, userId: string, actor: string): Promise<void> {
+  await db.$transaction(async (tx) => {
+    const { count } = await tx.plaidItem.updateMany({ where: { id: itemId, businessId, ownerUserId: null }, data: { ownerUserId: userId } });
+    if (count) await tx.auditLog.create({ data: { businessId, actor, action: "plaidItem.owner", entity: "PlaidItem", entityId: itemId, payload: { from: null, to: userId } } });
+  });
+}
+
 /**
  * After a Link update-mode session: re-check health (the status is whatever Plaid reports, not
  * assumed OK) and refresh accounts, respecting the user's included choices.
  */
-export async function completeReconnect(businessId: string, itemId: string): Promise<ItemHealth> {
+export async function completeReconnect(businessId: string, itemId: string, by?: { userId: string | null; actor: string }): Promise<ItemHealth> {
   const { env } = getPlaid();
   const item = await loadItem(businessId, env, itemId);
   const health = await checkItemHealth(item.id);
-  if (health.status === "OK" || health.status === "PENDING_EXPIRATION") await refreshAccounts(item.id);
+  if (health.status === "OK" || health.status === "PENDING_EXPIRATION") {
+    // whoever just signed in at the bank
+    if (by?.userId) await claimItemOwner(businessId, item.id, by.userId, by.actor);
+    await refreshAccounts(item.id);
+  }
   return health;
 }

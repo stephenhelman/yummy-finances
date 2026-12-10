@@ -108,7 +108,7 @@ async function bypassAccess(tenant: Tenant, minRole: MembershipRole): Promise<Ac
   const admin = await platformAdmin(db);
   const access = admin ? await resolveAccess(db, { email: admin.email }, tenant, minRole) : null;
   if (access?.kind === "ok" || access?.kind === "low-role") return access;
-  return { kind: "ok", member: { userId: "dev", email: "dev@localhost", actor: "dev@localhost", role: "OWNER" } };
+  return { kind: "ok", member: { userId: null, email: "dev@localhost", actor: "dev@localhost", role: "OWNER" } };
 }
 
 /**

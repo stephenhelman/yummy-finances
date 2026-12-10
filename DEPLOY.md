@@ -276,7 +276,19 @@ If it fails: a message starting with `Category` or `Rule` names the problem (for
 
 ## First users and memberships
 
-Access is by membership only: nobody can sign in, by link or by passcode, until this has run. It creates the two users, makes them members of the shop (the owner as OWNER, the platform admin as ADMIN) and records the owner as the owner of the shop's connected banks. Both addresses must be in `ADMIN_USER_EMAILS`. It needs only `CRON_SECRET`, so it works when no one can sign in.
+Access is by membership only: nobody can sign in, by link or by passcode, until this has run. It creates the two users, makes them members of the shop (the owner as OWNER, the platform admin as ADMIN) and records the owner as the owner of the shop's connected banks. Both addresses must be in `ADMIN_USER_EMAILS`. There are two ways to run it; neither needs anyone to be signed in.
+
+**From your machine** (the normal way). It reads `ADMIN_USER_EMAILS` and the `YUMMY_*_ENDPOINT` values from your local `.env`, and asks for the two addresses. For production both database variables are one-off shell values, as in [step 2](#2-migrate-the-production-database); the ones in `.env` are refused.
+
+```bash
+read -rs PROD_DIRECT_URL        # paste the PRODUCTION direct URL
+DIRECT_URL="$PROD_DIRECT_URL" DATABASE_URL="$PROD_DIRECT_URL" npm run tenants:bootstrap -- --target prod
+unset PROD_DIRECT_URL
+```
+
+On dev: `npm run tenants:bootstrap -- --target dev`.
+
+**Backup: the deployed API route** (needs the new code to be deployed, and only `CRON_SECRET`):
 
 ```bash
 read -rs CRON_SECRET            # paste the production CRON_SECRET
@@ -286,7 +298,7 @@ curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" -H "Content-Type: applic
 unset CRON_SECRET
 ```
 
-The first run answers with `users.created: 2`, `memberships.created: 2` and `plaidItems.updated` equal to the number of connected banks. Check which address is which before you send it: the first run cannot detect that they are swapped. Running it again is safe and reports everything as `unchanged`. A `wouldChange` count means something already differs (a role, the platform admin flag, or a bank's owner) and was left alone; add `"force":true` only if you mean to overwrite it. A bank connected later has no recorded owner until this is run again. On dev: `npm run tenants:bootstrap -- --target dev`.
+The first run answers with `users.created: 2`, `memberships.created: 2` and `plaidItems.updated` equal to the number of connected banks. Check which address is which before you send it: the first run cannot detect that they are swapped. Running it again is safe and reports everything as `unchanged`. A `wouldChange` count means something already differs (a role, the platform admin flag, or a bank's owner) and was left alone; add `"force":true` only if you mean to overwrite it. A bank connected or reconnected in the app records the signed-in user as its owner, and an owner already recorded is never replaced.
 
 **Who can sign in.** Users with a membership. OWNER and ADMIN can do everything, VIEWER can only read. The passcode signs in as the platform admin's user. To remove someone's access, delete their membership: editing `ADMIN_USER_EMAILS` does not do it.
 
@@ -294,27 +306,28 @@ The first run answers with `users.created: 2`, `memberships.created: 2` and `pla
 
 ## Milestone 1 release: users, memberships and roles
 
-One release with both tenant migrations. Do it when you can finish it in one sitting: between step 3 and step 4 **nobody can sign in** (the monthly jobs are unaffected). Both migrations only add or relax things, so the deployment that is live today keeps working on the migrated database.
+One release with both tenant migrations. Both only add or relax things, and the bootstrap runs before the push, so the deployment that is live today keeps working until the new one takes over, with users already in place.
 
 **Before you start**
 
-- In Vercel (Production), `ADMIN_USER_EMAILS` holds both addresses: yours and the owner's.
+- `ADMIN_USER_EMAILS` holds both addresses (yours and the owner's) in your local `.env`, which the bootstrap reads, and in Vercel (Production).
 - `vercel env ls preview` lists nothing (step 1).
 - The production database has exactly one `Business` row (Neon SQL editor: `SELECT count(*) FROM "Business";`). The first migration stops, changing nothing, if there are more.
+- You have the merged `main` checked out locally, not yet pushed, with `npm ci` done.
 
 **In order**
 
 1. **Neon snapshot.** In the Neon console, create a branch from the production branch and name it `before-milestone-1`.
-2. **Migrate production**, with the one-off `DIRECT_URL` from [step 2](#2-migrate-the-production-database): `npm run db:deploy -- --target prod`. Check the printed endpoint, and expect exactly two migrations: `20261209000000_tenants_users_memberships` and `20261210000000_tenant_free_logins`. Then `npm run db:status -- --target prod`.
-3. **Push** `main` with the merged `multi-tenant` branch.
-4. **Wait** until the Vercel Production deployment says **Ready**.
-5. **Bootstrap**: [First users and memberships](#first-users-and-memberships).
+2. **Migrate production**, with the one-off URL from [step 2](#2-migrate-the-production-database): `npm run db:deploy -- --target prod`. Check the printed endpoint, and expect exactly two migrations: `20261209000000_tenants_users_memberships` and `20261210000000_tenant_free_logins`. Then `npm run db:status -- --target prod`.
+3. **Bootstrap production** from your machine: `npm run tenants:bootstrap -- --target prod` ([commands](#first-users-and-memberships)). Check the endpoint, then confirm the counts: `users.created: 2`, `memberships.created: 2`, `plaidItems.updated: 2` (one per connected bank). Anything else: stop here, nothing is live yet.
+4. **Push** `main`.
+5. **Wait** until the Vercel Production deployment says **Ready**.
 6. **Preflight** ([step 5](#5-run-the-preflight-against-production)). It must show `access: platform admin` **PASS**, `access: shop owner` **PASS** and `migrations` **PASS**, and no FAIL anywhere.
 7. **Log in on your phone** with an emailed link, open the dashboard, and have the owner do the same. A phone that was already signed in stays signed in.
 
 **If login fails**
 
-1. Run the preflight (it needs no sign-in). If an `access:` check fails, run the bootstrap again and read its answer. The passcode cannot help here: with no platform admin user it signs in as nobody and returns you to the sign-in page.
+1. Run the preflight (it needs no sign-in). If an `access:` check fails, run the bootstrap again, from your machine or through the API route, and read its answer. The passcode cannot help here: with no platform admin user it signs in as nobody and returns you to the sign-in page.
 2. If the checks pass and only the email is the problem: set `LOGIN_PASSCODE` (20+ characters, [Emergency access](#emergency-access)) in Vercel, **redeploy**, sign in with it (you act as the platform admin), then investigate. Remove it and redeploy when done.
 3. If you cannot get in either way: in Vercel, **roll back** to the previous Production deployment (Deployments → the one before → **Instant Rollback**). It works with the migrated database and signs people in by `ADMIN_USER_EMAILS` as before. Leave the database as it is, and investigate on dev.
 

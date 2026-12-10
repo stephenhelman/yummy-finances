@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "missing_public_token" }, { status: 400 });
   }
   try {
-    const item = await connectItem({ businessId: business.id, publicToken: body.public_token,
+    const item = await connectItem({ businessId: business.id, ownerUserId: member.userId, publicToken: body.public_token,
       hintInstitutionId: typeof body.institution_id === "string" ? body.institution_id : null,
     });
     return NextResponse.json({ ok: true, institution: item.institutionName });

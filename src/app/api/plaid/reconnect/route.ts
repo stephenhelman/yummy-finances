@@ -15,7 +15,7 @@ export async function POST(request: Request) {
   const itemId = await itemIdFrom(request);
   if (!itemId) return NextResponse.json({ error: "missing_item_id" }, { status: 400 });
   try {
-    const health = await completeReconnect(business.id, itemId);
+    const health = await completeReconnect(business.id, itemId, member);
     return NextResponse.json({ status: health.status, errorCode: health.errorCode });
   } catch (e) {
     if (e instanceof PlaidItemUnusableError) return NextResponse.json({ error: "item_unusable", code: e.code, message: e.message }, { status: 409 });

@@ -6,7 +6,7 @@ import type { Tenant } from "@/lib/tenant";
 
 const RANK: Record<MembershipRole, number> = { VIEWER: 0, ADMIN: 1, OWNER: 2 };
 
-export type Member = { userId: string; email: string | null; actor: string; role: MembershipRole };
+export type Member = { userId: string | null; email: string | null; actor: string; role: MembershipRole }; // userId is null only under the local login bypass
 export type Access =
   | { kind: "signed-out" } // the session no longer stands for anyone
   | { kind: "no-access" } // a real user, with no membership of this tenant
