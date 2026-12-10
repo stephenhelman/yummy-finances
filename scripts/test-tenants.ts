@@ -42,6 +42,13 @@ function staticScans() {
   const offenders = ["src", "scripts", "prisma"].flatMap(sources).filter((f) => f !== join("src", "lib", "tenant.ts") && firstBusiness.test(readFileSync(f, "utf8")));
   assert.deepEqual(offenders, [], "choose a tenant through src/lib/tenant.ts");
 
+  // the rehearsals rewrite rows in raw SQL, which no client-side scoping would catch: each statement names the tenant
+  for (const f of ["rehearse-release.ts", "rehearse-category-release.ts"]) {
+    const statements = [...readFileSync(join("scripts", f), "utf8").matchAll(/\$(?:executeRaw|queryRaw)(?:Unsafe)?(?:<[^`]*>)?\(?`([^`]*)`/g)].map((m) => m[1]);
+    assert.ok(statements.length >= 7, `${f}: raw statements found`);
+    assert.deepEqual(statements.filter((sql) => !/"businessId"/.test(sql)), [], `${f}: raw SQL without a tenant filter`);
+  }
+
   // scripts that deliberately do not take --tenant
   const exempt = new Set([
     "rehearse-rotation.ts", // re-encrypts every tenant's tokens: the key is shared
