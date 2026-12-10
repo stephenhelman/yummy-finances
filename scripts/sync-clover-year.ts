@@ -8,6 +8,7 @@ import { db } from "../src/lib/db";
 import { syncCloverMonth, LOOKBACK_MONTHS } from "../src/lib/clover/sync";
 import { checkGuard } from "../src/lib/predeploy-guard";
 import { monthBounds } from "../src/lib/dates";
+import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
   const year = process.argv.find((a) => a.startsWith("--year="))?.slice("--year=".length);
@@ -17,7 +18,7 @@ async function main() {
   if (!g.ok) throw new Error(`REFUSED: ${g.reason}`);
   console.log(`Target ${g.target}, endpoint ${g.endpoint}; year ${year}`);
 
-  const business = await db.business.findFirstOrThrow();
+  const business = await scriptTenant(db, { shopOnly: "it uses the Clover credentials in env, which are the shop's" });
   const step = LOOKBACK_MONTHS + 1;
   const targets = Array.from({ length: Math.ceil(12 / step) }, (_, i) => `${year}-${String((i + 1) * step).padStart(2, "0")}`);
   const totals = { payments: 0, refunds: 0, orders: 0, created: 0 };

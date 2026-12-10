@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { db } from "@/lib/db";
 import type { CategoryTreatment } from "@/lib/report/template";
 import {
@@ -22,7 +23,7 @@ const TREATMENTS = new Set<string>(["PNL_EXPENSE", "PNL_INCOME", "NON_PL", "PERS
 async function run(formData: FormData, change: (ctx: { businessId: string; actor: string }) => Promise<Result<object>>, done: string, reapply: boolean): Promise<never> {
   const back = safeReturnTo(formData.get("returnTo"), BACK);
   const { actor } = await requireAdmin();
-  const business = await getBusiness();
+  const business = await requestTenant();
   const res = await change({ businessId: business.id, actor });
   if (!res.ok) redirect(withMessage(back, "error", res.error));
   let note = "";

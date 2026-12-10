@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { db } from "@/lib/db";
 import { classificationIsReady, safeReturnTo, withMessage } from "@/lib/review/gate";
 import { prismaClassifyStore } from "@/lib/review/prisma-store";
@@ -13,7 +14,7 @@ import { classifyManually, undoLast } from "@/lib/review/service";
 
 async function context() {
   const { actor } = await requireAdmin();
-  const business = await getBusiness();
+  const business = await requestTenant();
   return { store: prismaClassifyStore(db, business.id, actor), ready: await classificationIsReady(business.id) };
 }
 

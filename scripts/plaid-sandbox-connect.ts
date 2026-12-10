@@ -6,12 +6,13 @@ import { Products } from "plaid";
 import { db } from "../src/lib/db";
 import { PLAID_DAYS_REQUESTED } from "../src/lib/plaid-config";
 import { connectItem, getPlaid, plaidErrorSummary } from "../src/lib/plaid";
+import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
   const { client, env } = getPlaid();
   if (env !== "sandbox") throw new Error("sandbox only");
   const user = process.argv.find((a) => a.startsWith("--user="))?.slice(7) ?? "user_transactions_dynamic";
-  const business = await db.business.findFirstOrThrow();
+  const business = await scriptTenant(db);
   const pt = await client.sandboxPublicTokenCreate({
     institution_id: "ins_109508",
     initial_products: [Products.Transactions],

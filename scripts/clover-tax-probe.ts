@@ -2,12 +2,14 @@
 // Needs the Clover token to have Inventory: Read; on 401/403 it says so and exits cleanly.
 import "dotenv/config";
 import { CloverApiError, CloverClient } from "../src/lib/clover/client";
+import { shopOnlyWithoutDb } from "./lib/tenant-arg";
 
 // Clover stores `rate` as an integer where 662500 = 6.625% (divide by 100,000).
 // (Inferred from examples, not stated in the docs we could load; the raw value is printed too.)
 const RATE_DIVISOR = 100_000;
 
 async function main() {
+  shopOnlyWithoutDb("it uses the Clover credentials in env, which are the shop's");
   const client = CloverClient.fromEnv();
   let rates;
   try {

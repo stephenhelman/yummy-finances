@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { db } from "@/lib/db";
 import { safeReturnTo, withMessage } from "@/lib/review/gate";
 
@@ -10,7 +11,7 @@ import { safeReturnTo, withMessage } from "@/lib/review/gate";
 export async function setSalesTaxInRevenueAction(formData: FormData): Promise<void> {
   const back = safeReturnTo(formData.get("returnTo"), "/admin/reports");
   const { actor } = await requireAdmin();
-  const business = await getBusiness();
+  const business = await requestTenant();
   const value = formData.get("value") === "1";
   if (business.salesTaxInRevenue !== value) {
     await db.business.update({ where: { id: business.id }, data: { salesTaxInRevenue: value } });

@@ -9,11 +9,12 @@ import { decrypt } from "../src/lib/crypto";
 import { PLAID_DAYS_REQUESTED } from "../src/lib/plaid-config";
 import { checkItemHealth, completeReconnect, connectItem, abandonLink, createLinkToken, createUpdateLinkToken, getPlaid, plaidErrorSummary, refreshAccounts } from "../src/lib/plaid";
 import { removeSandbox } from "./plaid-sandbox-remove";
+import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
   const { client, env } = getPlaid();
   assert.equal(env, "sandbox", "sandbox only");
-  const business = await db.business.findFirstOrThrow();
+  const business = await scriptTenant(db);
   await removeSandbox(business.id);
 
   try {

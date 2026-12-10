@@ -6,6 +6,7 @@ import { db } from "../src/lib/db";
 import { addCategory, addGroup, archiveCategory, mergeCategories, previewMerge, renameCategory, reorderCategory, reorderGroup, restoreCategory, setQuickPick, setShowWhenZero, moveToGroup } from "../src/lib/review/category-admin";
 import { loadCategories, loadCategoryStats, loadGroups } from "../src/lib/review/queries";
 import { loadReport } from "../src/lib/report/load";
+import { scriptTenant } from "./lib/tenant-arg";
 
 const ROLLBACK = "rehearsal-rollback";
 const must = (cond: unknown, msg: string) => { if (!cond) throw new Error(`CHECK FAILED: ${msg}`); console.log(`ok  ${msg}`); };
@@ -14,7 +15,7 @@ async function main() {
   const g = checkGuard({ target: "dev", directUrl: process.env.DIRECT_URL, databaseUrl: process.env.DATABASE_URL, allow: { prod: process.env.YUMMY_PROD_ENDPOINT, dev: process.env.YUMMY_DEV_ENDPOINT } });
   if (!g.ok) throw new Error(`not the dev database: ${g.reason}`);
   console.log(`DB endpoint: ${g.endpoint}  (everything is rolled back)`);
-  const business = await db.business.findFirstOrThrow();
+  const business = await scriptTenant(db, { shopOnly: "the accountant's template is the shop's" });
   const b = business.id, who = "rehearsal";
 
   try {

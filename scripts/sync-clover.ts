@@ -5,13 +5,14 @@ import "dotenv/config";
 import { db } from "../src/lib/db";
 import { syncCloverMonth } from "../src/lib/clover/sync";
 import { monthBounds } from "../src/lib/dates";
+import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
   const month = process.argv.find((a) => a.startsWith("--month="))?.slice("--month=".length);
   if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("Usage: npm run sync:clover -- --month=YYYY-MM");
   console.log(`DB host: ${new URL(process.env.DATABASE_URL ?? "").host}`);
 
-  const business = await db.business.findFirstOrThrow();
+  const business = await scriptTenant(db, { shopOnly: "it uses the Clover credentials in env, which are the shop's" });
   const report = await syncCloverMonth({ businessId: business.id, timezone: business.timezone, month });
   console.log(`\nSync target ${report.month} (${report.timezone}), tenders: ${report.tenders}`);
   for (const m of report.months) {

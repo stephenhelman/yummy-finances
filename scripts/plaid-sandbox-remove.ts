@@ -1,9 +1,10 @@
-// Removes this business's SANDBOX Plaid Item(s) at Plaid and in the DB. Refuses anything else.
+// Removes one tenant's SANDBOX Plaid Item(s) at Plaid and in the DB. Refuses anything else.
 // Usage: npm run plaid:sandbox-remove
 import "dotenv/config";
 import { decrypt } from "../src/lib/crypto";
 import { db } from "../src/lib/db";
 import { getPlaid, plaidErrorSummary } from "../src/lib/plaid";
+import { scriptTenant } from "./lib/tenant-arg";
 
 export async function removeSandbox(businessId: string): Promise<number> {
   const { client, env } = getPlaid();
@@ -24,7 +25,7 @@ export async function removeSandbox(businessId: string): Promise<number> {
 
 if (process.argv[1]?.endsWith("plaid-sandbox-remove.ts")) {
   (async () => {
-    const b = await db.business.findFirstOrThrow();
+    const b = await scriptTenant(db);
     console.log(`removed ${await removeSandbox(b.id)} sandbox item(s)`);
   })()
     .catch((e) => {

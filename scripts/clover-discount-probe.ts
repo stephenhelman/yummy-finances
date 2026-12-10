@@ -3,13 +3,16 @@
 // Usage: npm run probe:clover-discounts [days=45]
 import "dotenv/config";
 import { CloverClient, type CloverObject } from "../src/lib/clover/client";
+import { shopOnlyWithoutDb } from "./lib/tenant-arg";
 
-const days = Number(process.argv[2] ?? 45);
+// the first argument that is neither a flag nor a flag's value
+const days = Number(process.argv.slice(2).find((a, i, all) => !a.startsWith("--") && all[i - 1] !== "--tenant") ?? 45);
 const els = (v: unknown): CloverObject[] => (v && typeof v === "object" && Array.isArray((v as { elements?: unknown }).elements) ? ((v as { elements: CloverObject[] }).elements) : []);
 const num = (v: unknown) => (typeof v === "number" ? v : null);
 const usd = (c: number | null) => (c === null ? "n/a" : (c / 100).toFixed(2));
 
 async function main() {
+  shopOnlyWithoutDb("it uses the Clover credentials in env, which are the shop's");
   const client = CloverClient.fromEnv();
   const end = Date.now();
   const orders = await client.listOrders(end - days * 86_400_000, end, "discounts,lineItems,lineItems.discounts,lineItems.modifications,payments");

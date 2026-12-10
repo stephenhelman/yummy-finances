@@ -5,6 +5,8 @@ import { isValidTimezone } from "../src/lib/dates";
 import { ALL_RULES } from "../src/lib/rules/all";
 import { applyCategoryChanges } from "../src/lib/rules/category-store";
 import { persistRules } from "../src/lib/rules/prisma-store";
+import { findShopTenant } from "../src/lib/tenant";
+import { requireShopArg } from "../scripts/lib/tenant-arg";
 
 function required(name: string): string {
   const v = process.env[name];
@@ -47,6 +49,8 @@ const CATEGORIES: [Section, string[]][] = [
 ];
 
 async function main() {
+  // `npx prisma db seed -- --tenant shop`: the seed rules and categories are the shop's alone
+  requireShopArg(process.argv.slice(2), "the seed writes the shop's categories and rules");
   const db = new PrismaClient({
     adapter: new PrismaNeon({ connectionString: required("DIRECT_URL") }),
   });
@@ -54,8 +58,8 @@ async function main() {
   const timezone = required("BUSINESS_TIMEZONE");
   if (!isValidTimezone(timezone)) throw new Error(`BUSINESS_TIMEZONE is not a valid IANA zone: ${timezone}`);
   try {
-    // Single-tenant: exactly one business. Seed is idempotent.
-    const existing = await db.business.findFirst();
+    // Creates or updates the shop only; other tenants are never touched. Seed is idempotent.
+    const existing = await findShopTenant(db);
     // Never silently change the zone of an existing business: locked months were cut with it.
     if (existing && existing.timezone !== timezone) {
       throw new Error(

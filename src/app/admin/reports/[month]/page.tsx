@@ -3,7 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Notice, PendingNotice } from "@/components/review/txn-card";
 import { ReportView, ReportWarnings } from "@/components/report-view";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { monthLabel } from "@/lib/format";
 import { classificationIsReady } from "@/lib/review/gate";
 import { lockEligibility } from "@/lib/report/close";
@@ -20,7 +21,7 @@ export default async function ReportMonthPage({ params, searchParams }: { params
   const { month } = await params;
   const sp = await searchParams;
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) notFound();
-  const business = await getBusiness();
+  const business = await requestTenant();
   if (!(await classificationIsReady(business.id))) {
     return (
       <>

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { createUpdateLinkToken, plaidErrorSummary } from "@/lib/plaid";
 import { PlaidItemUnusableError } from "@/lib/plaid-item";
 import { isRedirectUriProblem } from "@/lib/plaid-link";
@@ -11,7 +12,7 @@ export async function POST(request: Request) {
   const itemId = await itemIdFrom(request);
   if (!itemId) return NextResponse.json({ error: "missing_item_id" }, { status: 400 });
   try {
-    const business = await getBusiness();
+    const business = await requestTenant();
     return NextResponse.json({ link_token: await createUpdateLinkToken(business.id, itemId) });
   } catch (e) {
     if (e instanceof PlaidItemUnusableError) return NextResponse.json({ error: "item_unusable", code: e.code, message: e.message }, { status: 409 });

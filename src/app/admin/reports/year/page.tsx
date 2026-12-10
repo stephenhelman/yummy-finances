@@ -3,7 +3,8 @@ import Link from "next/link";
 import { PendingNotice } from "@/components/review/txn-card";
 import { TrendChart } from "@/components/trend-chart";
 import { YearTableView } from "@/components/year-table";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { currentMonth } from "@/lib/dates";
 import { monthLabel } from "@/lib/format";
 import { formatCents } from "@/lib/money";
@@ -17,7 +18,7 @@ type Params = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function YearPage({ searchParams }: { searchParams: Params }) {
   await requireAdmin();
-  const business = await getBusiness();
+  const business = await requestTenant();
   const sp = await searchParams;
   const thisYear = currentMonth(new Date(), business.timezone).slice(0, 4);
   const asked = Array.isArray(sp.year) ? sp.year[0] : sp.year;

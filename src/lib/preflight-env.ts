@@ -51,6 +51,14 @@ export function isProduction(env: Env): boolean {
   return env.VERCEL_ENV === "production" || env.NODE_ENV === "production";
 }
 
+/** Any number of tenants is fine, as long as there is one and the selected one exists. */
+export function tenantsCheck(slugs: readonly string[], selected: string): Check {
+  const name = "database: tenants";
+  if (!slugs.length) return { name, status: "fail", message: "no business row found (run the seed)" };
+  if (!slugs.includes(selected)) return { name, status: "fail", message: `no tenant "${selected}"; known: ${slugs.join(", ")}` };
+  return { name, status: "pass", message: `${slugs.length} (${slugs.join(", ")}); checking "${selected}"` };
+}
+
 export function checkEnvVars(env: Env, context: "cli" | "server"): Check[] {
   const checks: Check[] = [];
   const present = (n: string) => !!env[n]?.trim();

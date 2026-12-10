@@ -11,6 +11,7 @@ import { checkGuard } from "../src/lib/predeploy-guard";
 import { CATEGORY_MAP, KIND_DEFAULT, manualTarget, ruleTarget, type Target } from "../src/lib/report/mapping";
 import { normalizeDescriptor } from "../src/lib/rules/normalize";
 import { KINDS, type Kind } from "../src/lib/rules/types";
+import { scriptTenant } from "./lib/tenant-arg";
 
 const usd = (c: number) => (c / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
 const KIND_SET = new Set<string>(KINDS);
@@ -32,14 +33,15 @@ async function main() {
   const data = await db.$transaction(
     async (tx) => {
       await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY");
+      const { id: businessId } = await scriptTenant(tx, { shopOnly: "the legacy category mapping is the shop's" });
       const [cats, rules, rows, snaps] = await Promise.all([
-        tx.category.findMany({ include: { group: true } }),
-        tx.rule.findMany(),
+        tx.category.findMany({ where: { businessId }, include: { group: true } }),
+        tx.rule.findMany({ where: { businessId } }),
         tx.bankTransaction.findMany({
-          where: { pending: false, removedAt: null, supersededAt: null, account: { included: true } },
+          where: { businessId, pending: false, removedAt: null, supersededAt: null, account: { included: true } },
           select: { id: true, date: true, amountCents: true, kind: true, categoryId: true, categorySource: true, ruleId: true, reviewStatus: true, rawDescription: true, normalizedMerchant: true },
         }),
-        tx.monthSnapshot.count({ where: { status: "LOCKED" } }),
+        tx.monthSnapshot.count({ where: { businessId, status: "LOCKED" } }),
       ]);
       return { cats, rules, rows, locked: snaps };
     },

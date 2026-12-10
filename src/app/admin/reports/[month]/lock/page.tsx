@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PendingNotice } from "@/components/review/txn-card";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { monthLabel } from "@/lib/format";
 import { formatCents } from "@/lib/money";
 import { classificationIsReady } from "@/lib/review/gate";
@@ -16,7 +17,7 @@ export default async function LockPage({ params }: { params: Promise<{ month: st
   await requireAdmin();
   const { month } = await params;
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) notFound();
-  const business = await getBusiness();
+  const business = await requestTenant();
   if (!(await classificationIsReady(business.id))) return <PendingNotice />;
 
   const { report, status, emailSentAt } = await loadReport(business, month);

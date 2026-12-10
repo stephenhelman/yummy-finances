@@ -5,13 +5,14 @@
 import "dotenv/config";
 import { db } from "../src/lib/db";
 import { prismaReleaseDeps, runRulesRelease } from "../src/lib/rules/release";
+import { scriptTenant } from "./lib/tenant-arg";
 
 const ROLLBACK = "rehearsal-rollback";
 
 async function main() {
   if (process.env.PLAID_ENV !== "sandbox") throw new Error("rehearse:release only runs with PLAID_ENV=sandbox (dev)");
   console.log(`DB host: ${new URL(process.env.DATABASE_URL ?? "").host}  (everything is rolled back)`);
-  const business = await db.business.findFirstOrThrow();
+  const business = await scriptTenant(db, { shopOnly: "it uses the shop's code-defined rules" });
   try {
     await db.$transaction(async (tx) => {
       // ---- put the database into the "just migrated" state

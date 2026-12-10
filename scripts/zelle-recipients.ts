@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { db } from "../src/lib/db";
 import { summarizeRecipients, type RecipientRow, type ZelleItem } from "../src/lib/rules/zelle";
+import { scriptTenant } from "./lib/tenant-arg";
 
 const usd = (c: number) => (c / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
 const cell = (s: string, n = 70) => s.replace(/\|/g, "/").replace(/\s+/g, " ").trim().slice(0, n);
@@ -26,10 +27,11 @@ async function main() {
   const items: ZelleItem[] = await db.$transaction(
     async (tx) => {
       await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY");
-      const accounts = await tx.bankAccount.findMany({ where: { included: true }, include: { plaidItem: { select: { institutionName: true } } } });
+      const { id: businessId } = await scriptTenant(tx);
+      const accounts = await tx.bankAccount.findMany({ where: { businessId, included: true }, include: { plaidItem: { select: { institutionName: true } } } });
       const label = new Map(accounts.map((a) => [a.id, `${a.plaidItem.institutionName ?? "Bank"} ••${a.mask ?? "????"}`]));
       const rows = await tx.bankTransaction.findMany({
-        where: { accountId: { in: accounts.map((a) => a.id) }, pending: false, removedAt: null, supersededAt: null, rawDescription: { contains: "zelle", mode: "insensitive" } },
+        where: { businessId, accountId: { in: accounts.map((a) => a.id) }, pending: false, removedAt: null, supersededAt: null, rawDescription: { contains: "zelle", mode: "insensitive" } },
         select: { date: true, amountCents: true, rawDescription: true, accountId: true },
       });
       return rows.map((r) => ({ raw: r.rawDescription, date: r.date.toISOString().slice(0, 10), cents: r.amountCents, account: label.get(r.accountId)! }));

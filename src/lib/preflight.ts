@@ -8,7 +8,8 @@ import { getPlaid, plaidErrorSummary } from "@/lib/plaid";
 import { buildLinkTokenRequest } from "@/lib/plaid-link";
 import { parseRedirectUri } from "@/lib/plaid-config";
 import { backfillCompletedAt } from "@/lib/rules/readiness";
-import { autoSendCheck, checkEnvVars, rulesReadinessCheck, scrub, tokenKeyCheck, type Check } from "@/lib/preflight-env";
+import { autoSendCheck, checkEnvVars, rulesReadinessCheck, scrub, tenantsCheck, tokenKeyCheck, type Check } from "@/lib/preflight-env";
+import { SHOP_SLUG, listTenants } from "@/lib/tenant";
 
 export type { Check };
 
@@ -23,8 +24,10 @@ async function attempt(name: string, env: NodeJS.ProcessEnv, fn: () => Promise<C
   }
 }
 
-export async function runPreflight(opts: { context: "cli" | "server"; env?: NodeJS.ProcessEnv }): Promise<Check[]> {
+/** `tenant` is whose per-tenant checks to run (default: the shop). Env, database and token checks are global. */
+export async function runPreflight(opts: { context: "cli" | "server"; env?: NodeJS.ProcessEnv; tenant?: string }): Promise<Check[]> {
   const env = opts.env ?? process.env;
+  const slug = opts.tenant ?? SHOP_SLUG;
   const out: Check[] = [...checkEnvVars(env, opts.context)];
   const has = (n: string) => !!env[n]?.trim();
 
@@ -40,19 +43,17 @@ export async function runPreflight(opts: { context: "cli" | "server"; env?: Node
     );
   }
 
-  // Database + business row
-  let businessTz: string | null = null;
+  // Database + tenants
+  let shopTz: string | null = null;
+  let tenantId: string | null = null;
   if (has("DATABASE_URL")) {
     const dbChecks = await attempt("database: reachable", env, async () => {
       await db.$queryRaw`SELECT 1`;
-      const businesses = await db.business.findMany({ select: { timezone: true } });
-      const checks: Check[] = [{ name: "database: reachable", status: "pass", message: "query ok" }];
-      if (businesses.length === 1) {
-        businessTz = businesses[0].timezone;
-        checks.push({ name: "database: business row", status: "pass", message: "exactly one (seeded)" });
-      } else {
-        checks.push({ name: "database: business row", status: "fail", message: `${businesses.length} found, need exactly 1 (run the seed)` });
-      }
+      const tenants = await listTenants(db);
+      // the env Clover credentials are the shop's, so the Clover check below compares with the shop's zone
+      shopTz = tenants.find((t) => t.slug === SHOP_SLUG)?.timezone ?? null;
+      tenantId = tenants.find((t) => t.slug === slug)?.id ?? null;
+      const checks: Check[] = [{ name: "database: reachable", status: "pass", message: "query ok" }, tenantsCheck(tenants.map((t) => t.slug), slug)];
       return checks;
     });
     out.push(...dbChecks);
@@ -61,9 +62,8 @@ export async function runPreflight(opts: { context: "cli" | "server"; env?: Node
       out.push(...(await attempt("migrations", env, async () => migrationsCheck())));
       out.push(
         ...(await attempt("rules: classification", env, async () => {
-          const business = await db.business.findFirst({ select: { id: true } });
-          if (!business) return { name: "rules: classification", status: "info", message: "no business row yet" };
-          return rulesReadinessCheck(await db.rule.count({ where: { businessId: business.id, active: true } }), await backfillCompletedAt(db, business.id));
+          if (!tenantId) return { name: "rules: classification", status: "info", message: `no tenant "${slug}" yet` };
+          return rulesReadinessCheck(await db.rule.count({ where: { businessId: tenantId, active: true } }), await backfillCompletedAt(db, tenantId));
         })),
       );
       out.push(...(await attempt("encryption: stored bank tokens", env, async () => plaidItemsCheck(env))));
@@ -82,8 +82,8 @@ export async function runPreflight(opts: { context: "cli" | "server"; env?: Node
         const expected = env.BUSINESS_TIMEZONE;
         if (!cloverTz) checks.push({ name: "clover: timezone", status: "fail", message: "properties.timezone missing" });
         else if (cloverTz !== expected) checks.push({ name: "clover: timezone", status: "fail", message: `Clover says ${cloverTz} but BUSINESS_TIMEZONE is ${expected ?? "unset"}` });
-        else if (businessTz && businessTz !== cloverTz) checks.push({ name: "clover: timezone", status: "fail", message: `Clover and BUSINESS_TIMEZONE say ${cloverTz} but the Business row says ${businessTz}` });
-        else checks.push({ name: "clover: timezone", status: "pass", message: `${cloverTz} matches BUSINESS_TIMEZONE${businessTz ? " and the Business row" : ""}` });
+        else if (shopTz && shopTz !== cloverTz) checks.push({ name: "clover: timezone", status: "fail", message: `Clover and BUSINESS_TIMEZONE say ${cloverTz} but the shop's Business row says ${shopTz}` });
+        else checks.push({ name: "clover: timezone", status: "pass", message: `${cloverTz} matches BUSINESS_TIMEZONE${shopTz ? " and the shop's Business row" : ""}` });
         return checks;
       })),
     );

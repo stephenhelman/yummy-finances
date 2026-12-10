@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ClassifyForm } from "@/components/review/classify-form";
 import { CurrentClassification, LockedNote, Notice, PendingNotice, TxnDetails } from "@/components/review/txn-card";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { currentMonth } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { monthLabel } from "@/lib/format";
@@ -20,7 +21,7 @@ const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 export default async function TransactionsPage({ searchParams }: { searchParams: Params }) {
   await requireAdmin();
-  const business = await getBusiness();
+  const business = await requestTenant();
   const sp = await searchParams;
 
   if (!(await classificationIsReady(business.id))) {

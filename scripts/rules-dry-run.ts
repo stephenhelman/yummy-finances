@@ -14,6 +14,7 @@ import { quickPicksFor } from "../src/lib/rules/review";
 import { ALL_RULES as SEED_RULES } from "../src/lib/rules/all";
 import { OWNER_DECISION_RULE_IDS, ADDITION_RULE_IDS } from "../src/lib/rules/seed";
 import { PNL_KINDS, validateRule, type Decision, type Kind, type TxnInput } from "../src/lib/rules/types";
+import { scriptTenant } from "./lib/tenant-arg";
 
 const usd = (c: number) => (c / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
 const pct = (a: number, b: number) => (b ? `${((a / b) * 100).toFixed(1)}%` : "-");
@@ -32,13 +33,14 @@ async function main() {
   const data = await db.$transaction(
     async (tx) => {
       await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY"); // enforced by Postgres for everything below
-      const accounts = await tx.bankAccount.findMany({ where: { included: true }, include: { plaidItem: { select: { institutionName: true } } } });
+      const { id: businessId } = await scriptTenant(tx, { shopOnly: "it uses the shop's code-defined rules" });
+      const accounts = await tx.bankAccount.findMany({ where: { businessId, included: true }, include: { plaidItem: { select: { institutionName: true } } } });
       const ids = accounts.map((a) => a.id);
       const rows = await tx.bankTransaction.findMany({
-        where: { accountId: { in: ids }, pending: false, removedAt: null, supersededAt: null },
+        where: { businessId, accountId: { in: ids }, pending: false, removedAt: null, supersededAt: null },
         select: { id: true, date: true, amountCents: true, rawDescription: true, pfcPrimary: true, pfcDetailed: true, accountId: true },
       });
-      const categories = await tx.category.findMany({ select: { name: true, section: true } });
+      const categories = await tx.category.findMany({ where: { businessId }, select: { name: true, section: true } });
       return { accounts, rows, categories };
     },
     { timeout: 120_000, maxWait: 30_000 },

@@ -5,6 +5,7 @@ import { syncCloverMonth } from "@/lib/clover/sync";
 import { rejectUnlessCron } from "@/lib/cron";
 import { currentMonth } from "@/lib/dates";
 import { db } from "@/lib/db";
+import { findShopTenant } from "@/lib/tenant";
 
 // Backfills Clover payments, refunds and orders (with discounts) for up to three months per call, inside Vercel, so production
 // credentials never leave it. Body: { "year": 2025, "quarter": 1 } or { "from": "2026-01", "to": "2026-03" }.
@@ -21,7 +22,7 @@ export async function POST(request: Request) {
   if (denied) return denied;
 
   const body: unknown = await request.json().catch(() => null);
-  const business = await db.business.findFirst({ select: { id: true, timezone: true } });
+  const business = await findShopTenant(db); // the env Clover credentials are the shop's
   if (!business) return NextResponse.json({ ok: false, error: "No business row: run the seed first" }, { status: 409 });
 
   const parsed = parseBackfill(body, currentMonth(new Date(), business.timezone));

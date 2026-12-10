@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Notice, PendingNotice } from "@/components/review/txn-card";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
+import type { Tenant } from "@/lib/tenant";
 import { currentMonth } from "@/lib/dates";
 import { monthLabel } from "@/lib/format";
 import { formatCents } from "@/lib/money";
@@ -19,7 +21,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 
 export default async function FilePastPage({ searchParams }: { searchParams: Params }) {
   await requireAdmin();
-  const business = await getBusiness();
+  const business = await requestTenant();
   const sp = await searchParams;
   if (!(await classificationIsReady(business.id))) return <PendingNotice />;
 
@@ -69,7 +71,7 @@ function next(m: string): string {
   return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`;
 }
 
-async function Confirm({ months, business, from, to }: { months: string[]; business: Awaited<ReturnType<typeof getBusiness>>; from: string; to: string }) {
+async function Confirm({ months, business, from, to }: { months: string[]; business: Tenant; from: string; to: string }) {
   const loaded = await Promise.all(months.map(async (m) => ({ month: m, ...(await loadReport(business, m)) })));
   const plans = loaded.map((l) => ({ month: l.month, status: l.status, report: l.report }));
   const problems = problemsFor(plans, new Date(), business.timezone, new Set());

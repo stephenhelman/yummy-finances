@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import type { PasscodeStore } from "@/lib/passcode";
+import { getShopTenant } from "@/lib/tenant";
 
 const ACTION = { failed: "login_passcode_failed", locked: "login_passcode_locked", ok: "login_passcode_ok" } as const;
 
@@ -13,7 +14,7 @@ export const passcodeStore: PasscodeStore = {
     return rows.map((r) => r.createdAt);
   },
   async record(event, ip) {
-    const business = await db.business.findFirstOrThrow({ select: { id: true } });
+    const business = await getShopTenant(db);
     await db.auditLog.create({
       data: { businessId: business.id, actor: "passcode", action: ACTION[event], entity: "login", payload: { ip } },
     });

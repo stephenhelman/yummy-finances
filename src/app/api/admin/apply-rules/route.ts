@@ -3,6 +3,7 @@ import { rejectUnlessCron } from "@/lib/cron";
 import { db } from "@/lib/db";
 import { claimLock, releaseLock } from "@/lib/job-lock";
 import { prismaReleaseDeps, runRulesRelease } from "@/lib/rules/release";
+import { findShopTenant } from "@/lib/tenant";
 
 // The rules release, run inside the deployed environment so production credentials never leave Vercel:
 // planned category changes -> seed the category template -> persist the rules (template categories) -> map legacy categories
@@ -19,7 +20,7 @@ export async function POST(request: Request) {
   const denied = rejectUnlessCron(request);
   if (denied) return denied;
 
-  const business = await db.business.findFirst({ select: { id: true } });
+  const business = await findShopTenant(db);
   if (!business) return NextResponse.json({ ok: false, error: "No business row: run the seed first" }, { status: 409 });
   if (!(await claimLock(business.id, JOB, "15 minutes"))) {
     return NextResponse.json({ ok: false, error: "already_running", message: "The rules release is already running." }, { status: 409 });

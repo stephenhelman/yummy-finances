@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { db } from "@/lib/db";
 import { formatDateTime } from "@/lib/format";
 import { PlaidItemUnusableError, unlockItemToken } from "@/lib/plaid-item";
@@ -21,7 +22,7 @@ const STATUS: Record<string, { label: string; tone: "ok" | "warn" | "bad"; help:
 
 export default async function ConnectionsPage() {
   await requireAdmin();
-  const business = await getBusiness();
+  const business = await requestTenant();
 
   let env: string;
   let envError: string | null = null;

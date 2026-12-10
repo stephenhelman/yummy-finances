@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { completeReconnect, plaidErrorSummary } from "@/lib/plaid";
 import { PlaidItemUnusableError } from "@/lib/plaid-item";
 import { isSameOrigin, itemIdFrom } from "@/lib/request";
@@ -12,7 +13,7 @@ export async function POST(request: Request) {
   const itemId = await itemIdFrom(request);
   if (!itemId) return NextResponse.json({ error: "missing_item_id" }, { status: 400 });
   try {
-    const business = await getBusiness();
+    const business = await requestTenant();
     const health = await completeReconnect(business.id, itemId);
     return NextResponse.json({ status: health.status, errorCode: health.errorCode });
   } catch (e) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { CLI_ONLY_VARS, REQUIRED_VARS, checkEnvVars, isDeployed, scrub, tokenKeyCheck, type TokenProbe } from "../src/lib/preflight-env";
+import { CLI_ONLY_VARS, REQUIRED_VARS, checkEnvVars, isDeployed, scrub, tenantsCheck, tokenKeyCheck, type TokenProbe } from "../src/lib/preflight-env";
 import { PlaidItemUnusableError, unlockItemToken } from "../src/lib/plaid-item";
 import { encrypt } from "../src/lib/crypto";
 
@@ -22,6 +22,16 @@ const by = (cs: ReturnType<typeof checkEnvVars>, name: string) => cs.find((c) =>
   assert.ok(out.includes("[redacted]"));
   assert.equal(scrub("nothing secret", env), "nothing secret");
   assert.equal(scrub("tiny abc", { AUTH_SECRET: "abc" }), "tiny abc", "very short values are not blindly replaced");
+}
+
+// ---- tenants: one or many pass; none, or an unknown selection, fail
+{
+  assert.equal(tenantsCheck(["shop"], "shop").status, "pass");
+  assert.equal(tenantsCheck(["shop", "other"], "other").status, "pass");
+  assert.equal(tenantsCheck([], "shop").status, "fail");
+  const unknown = tenantsCheck(["shop"], "nope");
+  assert.equal(unknown.status, "fail");
+  assert.match(unknown.message, /known: shop/);
 }
 
 // ---- required variables: names only

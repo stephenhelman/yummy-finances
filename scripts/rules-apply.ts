@@ -13,6 +13,7 @@ import { mapDef } from "../src/lib/report/mapping";
 import { prismaRulesStore } from "../src/lib/rules/prisma-store";
 import { markBackfillComplete } from "../src/lib/rules/readiness";
 import { summarize, summaryLines, type SummaryRow } from "../src/lib/rules/summary";
+import { scriptTenant } from "./lib/tenant-arg";
 
 const ROLLBACK = "rehearsal-rollback";
 type Client = Parameters<typeof prismaRulesStore>[0];
@@ -56,7 +57,7 @@ async function run(client: Client, businessId: string, rehearse: boolean) {
 async function main() {
   const rehearse = process.argv.includes("--rehearse");
   console.log(`DB host: ${new URL(process.env.DATABASE_URL ?? "").host}${rehearse ? "  (rehearsal: nothing is stored)" : ""}`);
-  const business = await db.business.findFirstOrThrow();
+  const business = await scriptTenant(db, { shopOnly: "it uses the shop's code-defined rules" });
   if (!rehearse) {
     await run(db, business.id, false);
     if (!process.exitCode) {

@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { classificationIsReady } from "@/lib/review/gate";
 import { autoSendEnabled, reviewNudge } from "@/lib/report/cron-jobs";
 import { nudgeDeps } from "@/lib/report/cron-store";
+import { findShopTenant } from "@/lib/tenant";
 
 // 3rd of the month: a plain email saying how many of last month's bank transactions still need review.
 // OFF unless REPORTS_AUTO_SEND=true. Auth: `Authorization: Bearer $CRON_SECRET` (what Vercel Cron sends). Counts only in the response.
@@ -13,7 +14,7 @@ async function handle(request: Request) {
   const denied = rejectUnlessCron(request);
   if (denied) return denied;
   if (!autoSendEnabled()) return NextResponse.json({ ok: true, status: "disabled" });
-  const business = await db.business.findFirst();
+  const business = await findShopTenant(db);
   if (!business) return NextResponse.json({ ok: false, error: "No business row" }, { status: 409 });
   if (!(await classificationIsReady(business.id))) return NextResponse.json({ ok: true, status: "skipped_not_categorized" });
   try {

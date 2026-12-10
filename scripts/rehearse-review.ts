@@ -11,6 +11,7 @@ import { classifyManually, undoLast } from "../src/lib/review/service";
 import { queueSince, reviewQueue } from "../src/lib/review/view";
 import { currentMonth } from "../src/lib/dates";
 import { requireClassification } from "../src/lib/rules/readiness";
+import { scriptTenant } from "./lib/tenant-arg";
 
 const ROLLBACK = "rehearsal-rollback";
 const must = (cond: unknown, msg: string) => { if (!cond) throw new Error(`CHECK FAILED: ${msg}`); console.log(`ok  ${msg}`); };
@@ -20,14 +21,14 @@ async function main() {
   const g = checkGuard({ target: "dev", directUrl: process.env.DIRECT_URL, databaseUrl: process.env.DATABASE_URL, allow: { prod: process.env.YUMMY_PROD_ENDPOINT, dev: process.env.YUMMY_DEV_ENDPOINT } });
   if (!g.ok) throw new Error(`not the dev database: ${g.reason}`);
   console.log(`DB endpoint: ${g.endpoint}  (everything is rolled back)`);
-  const business = await db.business.findFirstOrThrow();
+  const business = await scriptTenant(db);
 
   try {
     await db.$transaction(async (tx) => {
       await requireClassification(tx, business.id);
       const store = prismaClassifyStore(tx, business.id, "rehearsal");
       const fingerprint = async () => {
-        const rows = await tx.bankTransaction.findMany({ select: { id: true, kind: true, categoryId: true, categorySource: true, ruleId: true, pairId: true, reviewStatus: true, confirmed: true, normalizedMerchant: true }, orderBy: { id: "asc" } });
+        const rows = await tx.bankTransaction.findMany({ where: { businessId: business.id }, select: { id: true, kind: true, categoryId: true, categorySource: true, ruleId: true, pairId: true, reviewStatus: true, confirmed: true, normalizedMerchant: true }, orderBy: { id: "asc" } });
         return createHash("sha256").update(JSON.stringify(rows)).digest("hex");
       };
 

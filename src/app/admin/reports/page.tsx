@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Notice, PendingNotice } from "@/components/review/txn-card";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { currentMonth } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { monthLabel } from "@/lib/format";
@@ -15,7 +16,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 
 export default async function ReportsPage({ searchParams }: { searchParams: Params }) {
   await requireAdmin();
-  const business = await getBusiness();
+  const business = await requestTenant();
   const sp = await searchParams;
   if (!(await classificationIsReady(business.id))) {
     return (

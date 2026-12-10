@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { PlaidConnectInProgressError, PlaidInstitutionAlreadyConnectedError, connectItem, plaidErrorSummary } from "@/lib/plaid";
 import { isSameOrigin } from "@/lib/request";
 
@@ -11,7 +12,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "missing_public_token" }, { status: 400 });
   }
   try {
-    const business = await getBusiness();
+    const business = await requestTenant();
     const item = await connectItem({ businessId: business.id, publicToken: body.public_token,
       hintInstitutionId: typeof body.institution_id === "string" ? body.institution_id : null,
     });

@@ -10,6 +10,7 @@ import { db } from "../src/lib/db";
 import { PLAID_DAYS_REQUESTED } from "../src/lib/plaid-config";
 import { PlaidConnectInProgressError, PlaidInstitutionAlreadyConnectedError, connectItem, createLinkToken, getPlaid, plaidErrorSummary } from "../src/lib/plaid";
 import { removeSandbox } from "./plaid-sandbox-remove";
+import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
   const keep = process.argv.includes("--keep");
@@ -17,7 +18,7 @@ async function main() {
   assert.equal(env, "sandbox", "this script only runs against the Plaid sandbox");
   console.log(`DB host: ${new URL(process.env.DATABASE_URL ?? "").host}   Plaid env: ${env}`);
 
-  const business = await db.business.findFirstOrThrow();
+  const business = await scriptTenant(db);
   await removeSandbox(business.id); // start clean
 
   // 1. link token (server route logic)

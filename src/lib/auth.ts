@@ -13,17 +13,13 @@ import {
   createSessionToken,
   verifySessionToken,
 } from "@/lib/session";
+import { getShopTenant } from "@/lib/tenant";
 
 const TOKEN_TTL_MS = 15 * 60 * 1000;
 const MAX_TOKENS_PER_WINDOW = 3;
 const WINDOW_MS = 10 * 60 * 1000;
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
-
-/** The single business row (single-tenant for now). */
-export async function getBusiness() {
-  return db.business.findFirstOrThrow();
-}
 
 /**
  * Emails a sign-in link if `email` is allowlisted. Never reveals whether the
@@ -33,7 +29,8 @@ export async function requestMagicLink(rawEmail: string): Promise<void> {
   const email = rawEmail.trim().toLowerCase();
   if (!email || !isAdminEmail(email) || !isMailConfigured()) return;
 
-  const business = await getBusiness();
+  // sign-in is not tenant-scoped yet; its tokens are recorded against the shop
+  const business = await getShopTenant(db);
   const recent = await db.loginToken.count({
     where: { businessId: business.id, email, createdAt: { gt: new Date(Date.now() - WINDOW_MS) } },
   });

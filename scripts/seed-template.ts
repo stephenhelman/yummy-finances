@@ -7,6 +7,7 @@ import { PrismaNeon } from "@prisma/adapter-neon";
 import { PrismaClient } from "../src/generated/prisma/client";
 import { checkGuard } from "../src/lib/predeploy-guard";
 import { seedTemplate } from "../src/lib/report/seed-template";
+import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
   const i = process.argv.indexOf("--target");
@@ -16,7 +17,7 @@ async function main() {
   console.log(`Target ${g.target}, endpoint ${g.endpoint}`);
   const db = new PrismaClient({ adapter: new PrismaNeon({ connectionString: process.env.DIRECT_URL! }) });
   try {
-    const business = await db.business.findFirstOrThrow();
+    const business = await scriptTenant(db, { shopOnly: "the accountant's template is the shop's" });
     console.log("Template:", JSON.stringify(await seedTemplate(db, business.id)));
   } finally {
     await db.$disconnect();

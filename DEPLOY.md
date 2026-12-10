@@ -88,7 +88,11 @@ DIRECT_URL="$PROD_DIRECT_URL" DATABASE_URL="$PROD_DIRECT_URL" npm run db:status 
 Read the `Endpoint:` line it prints and confirm it is the **production** endpoint for **this** app (not dev, `ep-shy-wave-…`, and not any other project). If it says `REFUSED`, stop; nothing ran.
 The shell variables override `.env`, so your dev URL is not used. `DATABASE_URL` is set too because the guard also refuses when it points at a different endpoint than `DIRECT_URL` (the migration itself only uses `DIRECT_URL`).
 
-Expected: some migrations already applied (the first three went to this branch early on), the rest pending. Then:
+Expected: some migrations already applied (the first three went to this branch early on), the rest pending.
+
+**Take a Neon branch snapshot before every prod migration** (Neon console → create a branch from the production branch, named e.g. `pre-migrate-YYYY-MM-DD`). It is the way back if a migration goes wrong.
+
+Then:
 
 ```bash
 DIRECT_URL="$PROD_DIRECT_URL" DATABASE_URL="$PROD_DIRECT_URL" npm run db:deploy -- --target prod
@@ -144,7 +148,9 @@ Both are idempotent per month and are authenticated with `CRON_SECRET`, which Ve
 
 ## 3. Seed production
 
-Seeding creates the one Business row and the P&L categories. It is idempotent, and it refuses to run if the existing Business has a different timezone.
+Seeding creates the shop's Business row and the P&L categories. It is idempotent, touches no other tenant, and refuses to run if the shop's row has a different timezone.
+
+Scripts that work on one tenant's data take `--tenant <slug>` and use the shop (`shop`) without it. Those that depend on the shop's Clover credentials, rules or category template refuse every other tenant.
 
 ```bash
 DIRECT_URL="$PROD_DIRECT_URL" \
@@ -175,7 +181,7 @@ curl -s -H "Authorization: Bearer $CRON_SECRET" https://<project>.vercel.app/api
 unset CRON_SECRET
 ```
 
-You want `"ok": true` and no `FAIL`. It checks, by name and outcome only (never values): required variables, secret lengths, `APP_URL` is public https, Plaid production guard, `DEV_AUTH_BYPASS` off, Node version, `ENCRYPTION_KEY` decodes to 32 bytes, database reachable, one Business row, no pending migrations, every stored bank token for this Plaid environment decrypts with the **current** key (a **fail** otherwise; a **warn** while `ENCRYPTION_KEY_PREVIOUS` is set or tokens still use it), Clover token reaches `/merchants/{mId}` and its timezone matches `BUSINESS_TIMEZONE`, the Plaid client builds for `production`, `PLAID_REDIRECT_URI` equals `APP_URL` + `/plaid/oauth` **and is registered with Plaid**, and the Apps Script mailer (when configured) answers a `ping` with the shared secret, and at least one login method is configured. In production it **fails** if the mailer variables are missing or the ping fails, and **warns** if `LOGIN_PASSCODE` is set.
+You want `"ok": true` and no `FAIL`. It checks, by name and outcome only (never values): required variables, secret lengths, `APP_URL` is public https, Plaid production guard, `DEV_AUTH_BYPASS` off, Node version, `ENCRYPTION_KEY` decodes to 32 bytes, database reachable, at least one tenant (Business row) including the one being checked (the shop, unless the CLI gets `--tenant`), no pending migrations, every stored bank token for this Plaid environment decrypts with the **current** key (a **fail** otherwise; a **warn** while `ENCRYPTION_KEY_PREVIOUS` is set or tokens still use it), Clover token reaches `/merchants/{mId}` and its timezone matches `BUSINESS_TIMEZONE`, the Plaid client builds for `production`, `PLAID_REDIRECT_URI` equals `APP_URL` + `/plaid/oauth` **and is registered with Plaid**, and the Apps Script mailer (when configured) answers a `ping` with the shared secret, and at least one login method is configured. In production it **fails** if the mailer variables are missing or the ping fails, and **warns** if `LOGIN_PASSCODE` is set.
 
 Fix every `FAIL` before going on. A **"redirect URI registered"** failure means step 1b is not done. A `WARN` is worth reading.
 
@@ -227,6 +233,8 @@ Click **Sync now** on `/admin/connections` and keep the page open. It runs the P
 Use this whenever the rules or categories change (a new rule, a category rename), including the very first time on a database that has existing transactions. It runs **inside Vercel**, so production credentials never touch your machine. It is idempotent: calling it twice is safe, and the second call changes nothing.
 
 **Order matters:**
+
+**Take a Neon branch snapshot before every prod migration** (Neon console → create a branch from the production branch, named e.g. `pre-migrate-YYYY-MM-DD`). It is the way back if a migration goes wrong.
 
 1. **Migrate production** (from your machine, as in step 2):
    ```bash
@@ -317,7 +325,7 @@ To rehearse the mechanics without changing anything: `npm run rehearse:rotation`
 | Symptom | Likely cause |
 |---|---|
 | `preflight` `FAIL migrations` | Step 2 not run or run against the wrong database |
-| `preflight` `FAIL clover: timezone` | `BUSINESS_TIMEZONE` or the Business row is not the Clover timezone |
+| `preflight` `FAIL clover: timezone` | `BUSINESS_TIMEZONE` or the shop's Business row is not the Clover timezone |
 | Link never opens / immediate Plaid error | Wrong Plaid secret for the environment, or `ALLOW_PLAID_PRODUCTION` is not exactly `true` |
 | "The bank return address isn't registered with Plaid yet" | Step 1b: register `PLAID_REDIRECT_URI` in the Plaid Dashboard |
 | Bank redirects back and the page says "can't be finished here" | The connection was started in another tab/browser, or session storage was cleared. Start again from Connections. |

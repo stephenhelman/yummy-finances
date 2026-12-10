@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { isSameOrigin } from "@/lib/request";
 import { claimSyncLock, releaseSyncLock, runAndRecordManualSync } from "@/lib/sync-now";
 
@@ -10,7 +11,7 @@ export async function POST(request: Request) {
   const admin = await requireAdmin();
   if (!isSameOrigin(request)) return NextResponse.json({ error: "bad_origin" }, { status: 403 });
 
-  const business = await getBusiness();
+  const business = await requestTenant();
   if (!(await claimSyncLock(business.id))) {
     return NextResponse.json({ error: "already_running", message: "A sync is already running. Try again in a minute." }, { status: 409 });
   }

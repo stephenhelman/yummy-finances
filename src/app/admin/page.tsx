@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { BankCard, CloverCard, CloverCardSkeleton, ReportsCard, RevenueCard, ReviewCard, TaxNote } from "@/components/dashboard-cards";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { loadDashboard, loadReviewCard } from "@/lib/dashboard";
 import { dayOfMonth, monthLabel } from "@/lib/format";
 import { getLastCloverSyncAt } from "@/lib/sync-now";
@@ -11,7 +12,7 @@ export const metadata: Metadata = { title: "Dashboard" };
 
 export default async function Dashboard() {
   await requireAdmin();
-  const business = await getBusiness();
+  const business = await requestTenant();
   const now = new Date();
   const [d, cloverSyncedAt] = await Promise.all([loadDashboard(business, now), getLastCloverSyncAt(business.id)]);
   const review = await loadReviewCard(business, d.currentMonth);

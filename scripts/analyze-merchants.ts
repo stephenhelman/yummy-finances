@@ -7,6 +7,7 @@ import "dotenv/config";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { db } from "../src/lib/db";
+import { scriptTenant } from "./lib/tenant-arg";
 
 // ---------------------------------------------------------------------------------------------
 // Types and helpers
@@ -105,17 +106,18 @@ async function main() {
   const loaded = await db.$transaction(
     async (tx) => {
       await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY"); // enforced by Postgres for everything below
-      const business = await tx.business.findFirstOrThrow();
+      const business = await scriptTenant(tx);
+      const businessId = business.id;
       const since = new Date(Date.now() - 365 * 86_400_000);
       const sinceDay = since.toISOString().slice(0, 10);
-      const accounts = await tx.bankAccount.findMany({ include: { plaidItem: { select: { institutionName: true, environment: true } } }, orderBy: [{ plaidItemId: "asc" }, { name: "asc" }] });
+      const accounts = await tx.bankAccount.findMany({ where: { businessId }, include: { plaidItem: { select: { institutionName: true, environment: true } } }, orderBy: [{ plaidItemId: "asc" }, { name: "asc" }] });
       const rows = await tx.bankTransaction.findMany({
-        where: { pending: false, removedAt: null, supersededAt: null, date: { gte: new Date(`${sinceDay}T00:00:00Z`) } },
+        where: { businessId, pending: false, removedAt: null, supersededAt: null, date: { gte: new Date(`${sinceDay}T00:00:00Z`) } },
         select: { id: true, date: true, amountCents: true, rawDescription: true, merchantName: true, pfcPrimary: true, pfcDetailed: true, accountId: true },
       });
-      const allCounts = await tx.bankTransaction.groupBy({ by: ["accountId"], where: { pending: false, removedAt: null, supersededAt: null }, _count: true, _min: { date: true }, _max: { date: true } });
-      const clover = await tx.cloverPayment.findMany({ where: { excluded: false, result: "SUCCESS", isCash: false }, select: { amountCents: true, tipCents: true, saleTime: true } });
-      const cloverRefunds = await tx.cloverRefund.findMany({ where: { status: "SUCCESS", voided: false, isCash: false }, select: { amountCents: true, saleTime: true } });
+      const allCounts = await tx.bankTransaction.groupBy({ by: ["accountId"], where: { businessId, pending: false, removedAt: null, supersededAt: null }, _count: true, _min: { date: true }, _max: { date: true } });
+      const clover = await tx.cloverPayment.findMany({ where: { businessId, excluded: false, result: "SUCCESS", isCash: false }, select: { amountCents: true, tipCents: true, saleTime: true } });
+      const cloverRefunds = await tx.cloverRefund.findMany({ where: { businessId, status: "SUCCESS", voided: false, isCash: false }, select: { amountCents: true, saleTime: true } });
       return { business, sinceDay, accounts, rows, allCounts, clover, cloverRefunds };
     },
     { timeout: 120_000, maxWait: 30_000 },

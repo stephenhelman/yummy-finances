@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { checkItemHealth, plaidErrorSummary, getPlaid } from "@/lib/plaid";
 import { db } from "@/lib/db";
 import { PlaidItemUnusableError } from "@/lib/plaid-item";
@@ -11,7 +12,7 @@ export async function POST(request: Request) {
   const itemId = await itemIdFrom(request);
   if (!itemId) return NextResponse.json({ error: "missing_item_id" }, { status: 400 });
   try {
-    const business = await getBusiness();
+    const business = await requestTenant();
     const { env } = getPlaid();
     const item = await db.plaidItem.findFirst({ where: { id: itemId, businessId: business.id, environment: env } });
     if (!item) return NextResponse.json({ error: "not_connected" }, { status: 404 });

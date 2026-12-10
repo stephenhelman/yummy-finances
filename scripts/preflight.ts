@@ -6,11 +6,14 @@ import { spawnSync } from "node:child_process";
 import { db } from "../src/lib/db";
 import { runPreflight, type Check } from "../src/lib/preflight";
 import { scrub } from "../src/lib/preflight-env";
+import { parseTenantArg } from "./lib/tenant-arg";
 
 const ICON = { pass: "PASS", fail: "FAIL", warn: "WARN", info: "INFO" } as const;
 
 async function main() {
-  const checks: Check[] = await runPreflight({ context: "cli" });
+  const tenant = parseTenantArg(process.argv.slice(2));
+  console.log(`Tenant: ${tenant.slug}${tenant.explicit ? "" : '. No --tenant given, so using the shop.'}`);
+  const checks: Check[] = await runPreflight({ context: "cli", tenant: tenant.slug });
 
   // Authoritative migration state from the Prisma CLI (needs DIRECT_URL). Only its exit code is used.
   if (process.env.DIRECT_URL) {

@@ -2,7 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
+import type { Tenant } from "@/lib/tenant";
 import { claimLock, releaseLock } from "@/lib/job-lock";
 import { classificationIsReady, withMessage } from "@/lib/review/gate";
 import { lockEligibility } from "@/lib/report/close";
@@ -21,11 +23,11 @@ const month = (f: FormData) => {
   return m;
 };
 
-async function run(formData: FormData, name: string, fn: (ctx: { deps: ReturnType<typeof prismaCloseDeps>; m: string; business: Awaited<ReturnType<typeof getBusiness>> }) => Promise<CloseResult>, done: string, back?: (m: string) => string): Promise<never> {
+async function run(formData: FormData, name: string, fn: (ctx: { deps: ReturnType<typeof prismaCloseDeps>; m: string; business: Tenant }) => Promise<CloseResult>, done: string, back?: (m: string) => string): Promise<never> {
   const m = month(formData);
   const target = back ? back(m) : `/admin/reports/${m}`;
   const { actor } = await requireAdmin();
-  const business = await getBusiness();
+  const business = await requestTenant();
   if (!(await classificationIsReady(business.id))) redirect(withMessage(target, "error", "Transactions haven't been categorized yet."));
   if (!(await claimLock(business.id, `${name}:${m}`, "10 minutes"))) redirect(withMessage(target, "error", "That is already running. Give it a minute."));
   let result: CloseResult;
@@ -72,7 +74,7 @@ export async function fileMonthsAction(formData: FormData): Promise<void> {
   if (typeof months === "string") redirect(withMessage("/admin/reports/file-past", "error", months));
 
   const { actor } = await requireAdmin();
-  const business = await getBusiness();
+  const business = await requestTenant();
   if (!(await classificationIsReady(business.id))) redirect(withMessage(back, "error", "Transactions haven't been categorized yet."));
   if (!(await claimLock(business.id, "file-past-months", "15 minutes"))) redirect(withMessage(back, "error", "Filing is already running. Give it a minute, then check the Reports list."));
 

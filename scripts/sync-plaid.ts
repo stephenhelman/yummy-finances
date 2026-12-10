@@ -5,11 +5,12 @@ import { db } from "../src/lib/db";
 import { getPlaid } from "../src/lib/plaid";
 import { PLAID_DAYS_REQUESTED } from "../src/lib/plaid-config";
 import { syncPlaidItem } from "../src/lib/plaid/sync";
+import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
   console.log(`DB host: ${new URL(process.env.DATABASE_URL ?? "").host}`);
   const { env } = getPlaid();
-  const business = await db.business.findFirstOrThrow();
+  const business = await scriptTenant(db);
   const items = await db.plaidItem.findMany({ where: { businessId: business.id, environment: env }, orderBy: { createdAt: "asc" } });
   if (!items.length) throw new Error(`No ${env} Plaid Item is connected`);
 

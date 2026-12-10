@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Notice, PendingNotice } from "@/components/review/txn-card";
-import { getBusiness, requireAdmin } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { requestTenant } from "@/lib/request-tenant";
 import { currentMonth } from "@/lib/dates";
 import { CategoriesTab } from "./categories-tab";
 import { db } from "@/lib/db";
@@ -19,7 +20,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 
 export default async function RulesPage({ searchParams }: { searchParams: Params }) {
   await requireAdmin();
-  const business = await getBusiness();
+  const business = await requestTenant();
   const sp = await searchParams;
   const t = one(sp.tab);
   const tab = t === "people" ? "people" : t === "categories" ? "categories" : "rules";
