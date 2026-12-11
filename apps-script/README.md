@@ -54,11 +54,21 @@ Editing the code in the editor does **not** change the live web app, and creatin
 
 If the app reports `unknown type`, the live deployment is still on the old version: repeat steps 2 to 5 and make sure **New version** was selected.
 
+### Releasing script version 2 (a workbook per tenant)
+
+Publish the script **first**, then push the app. The new script is backward compatible: a request without `workbookName` still writes `Yummy Finances {year}` (a test: `Yummy Finances TEST {year}`), so the app that is live today keeps working.
+
+1. Publish `Code.gs` as a **new version of the existing deployment** (the steps above; same `/exec` URL).
+2. `npm run preflight`: `apps script: version` should say `version 2`. A warning that it is version 1 means the old code is still live.
+3. Push the app.
+
+Until the script reports version 2, the app refuses to send for any tenant other than the shop (an old script would write their report into the shop's workbook).
+
 ## What the script accepts
 
 Every request is a JSON `POST` with `secret` and `type`; anything without the right secret gets `{"ok":false,"error":"unauthorized"}`.
 
-- `ping`: returns `{"ok":true}`.
+- `ping`: returns `{"ok":true,"scriptVersion":2}`.
 - `login_email`: `{to, link, expiresMinutes}`; sends the sign-in email.
 - `notice`: `{to[], subject, body}` (1 to 10 recipients, subject up to 150 characters, plain-text body up to 5,000). Sends a plain notification email: the review nudge on the 3rd, and "the report was not sent because ..." when the automatic close stops. The body is escaped, never treated as HTML.
-- `monthly_report`: `{year, month, businessName, sections[], lines[], netCents?, cashNotes[], warnings[], recipients[], test?, noEmail?}` (money as integer cents). Gets or creates the workbook `Yummy Finances {year}` in the Drive folder, creates or **replaces** the tab `YYYY-MM` (so re-sending a month never duplicates it), rebuilds the `YTD Summary` tab (one column per month, plus a total), and emails the recipients that month's tab as a PDF plus the workbook link. With **`noEmail: true`** it only writes the month tab and rebuilds the `YTD Summary` tab: no PDF is exported and **no email is sent** (`recipients` may be empty); the app uses it to file past months. With **`test: true`** everything goes to a **separate workbook named `Yummy Finances TEST {year}`**, the tab title reads `TEST - NOT A REAL REPORT`, the PDF is named `TEST ...`, the subject starts `[TEST]` and the email says it is a test, so a test can never be mistaken for, or overwrite, a real report.
+- `monthly_report`: `{year, month, businessName, sections[], lines[], netCents?, cashNotes[], warnings[], recipients[], workbookName?, test?, noEmail?}` (money as integer cents). Gets or creates the workbook `{workbookName} {year}` (`Yummy Finances {year}` when `workbookName` is absent) in the Drive folder, creates or **replaces** the tab `YYYY-MM` (so re-sending a month never duplicates it), rebuilds the `YTD Summary` tab (one column per month, plus a total), and emails the recipients that month's tab as a PDF plus the workbook link. With **`noEmail: true`** it only writes the month tab and rebuilds the `YTD Summary` tab: no PDF is exported and **no email is sent** (`recipients` may be empty); the app uses it to file past months. With **`test: true`** everything goes to a **separate workbook named `{workbookName} TEST {year}`**, the tab title reads `TEST - NOT A REAL REPORT`, the PDF is named `TEST ...`, the subject starts `[TEST]` and the email says it is a test, so a test can never be mistaken for, or overwrite, a real report.

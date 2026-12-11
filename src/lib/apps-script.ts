@@ -31,6 +31,8 @@ export type MonthlyReportPayload = {
   cashNotes: string[];
   warnings: string[];
   recipients: string[];
+  /** The workbook to write, without the year. Added by the mailer (src/lib/report/mailer.ts); absent = "Yummy Finances". */
+  workbookName?: string;
   /** A TEST send: goes to a separate "Yummy Finances TEST" workbook, the title, PDF name, subject and email all say TEST. */
   test?: boolean;
   /** Write the month tab and the YTD Summary row only: no PDF, no email. Used to file past months. */
@@ -60,7 +62,7 @@ export class AppsScriptError extends Error {}
  * POSTs one request to the Apps Script web app. Throws AppsScriptError on any failure.
  * Never logs, and never puts the secret or the payload into an error message.
  */
-export async function callAppsScript(req: AppsScriptRequest, opts: AppsScriptOptions = {}): Promise<void> {
+export async function callAppsScript(req: AppsScriptRequest, opts: AppsScriptOptions = {}): Promise<{ scriptVersion?: number }> {
   const env = opts.env ?? process.env;
   const url = env.APPS_SCRIPT_URL?.trim();
   const secret = env.APPS_SCRIPT_SECRET;
@@ -84,7 +86,7 @@ export async function callAppsScript(req: AppsScriptRequest, opts: AppsScriptOpt
     throw new AppsScriptError(timedOut ? `Apps Script timed out after ${timeoutMs / 1000}s` : "Apps Script request failed (network error)");
   }
 
-  let body: { ok?: unknown; error?: unknown } | null = null;
+  let body: { ok?: unknown; error?: unknown; scriptVersion?: unknown } | null = null;
   try {
     body = JSON.parse(await res.text());
   } catch {
@@ -92,7 +94,12 @@ export async function callAppsScript(req: AppsScriptRequest, opts: AppsScriptOpt
       `Apps Script returned a web page, not JSON (HTTP ${res.status}). Check the deployment is "Anyone" and APPS_SCRIPT_URL ends in /exec`,
     );
   }
-  if (body?.ok === true) return;
+  if (body?.ok === true) return { scriptVersion: typeof body.scriptVersion === "number" ? body.scriptVersion : undefined };
   const detail = typeof body?.error === "string" ? scrub(body.error, { APPS_SCRIPT_SECRET: secret }).slice(0, 200) : `HTTP ${res.status}`;
   throw new AppsScriptError(`Apps Script rejected the request: ${detail}`);
+}
+
+/** The published script's version. A script from before it reported one is version 1. */
+export async function appsScriptVersion(opts: AppsScriptOptions = {}): Promise<number> {
+  return (await callAppsScript({ type: "ping" }, opts)).scriptVersion ?? 1;
 }

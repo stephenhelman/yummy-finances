@@ -1,5 +1,6 @@
 import type { MonthSnapshot } from "@/generated/prisma/client";
-import { callAppsScript, type AppsScriptOptions, type MonthlyReportPayload } from "@/lib/apps-script";
+import type { AppsScriptOptions, MonthlyReportPayload } from "@/lib/apps-script";
+import { mailReport, type MailTenant } from "@/lib/report/mailer";
 import { reportToPayload } from "@/lib/report/payload";
 import type { Report } from "@/lib/report/pnl";
 
@@ -40,10 +41,10 @@ export function buildMonthlyReportPayload(snapshot: Pick<MonthSnapshot, "month" 
 /** Sends a locked month's P&L through the Apps Script (sheet tab + YTD + PDF email). Idempotent per month on the script side. */
 export async function sendMonthlyReport(
   snapshot: Pick<MonthSnapshot, "month" | "status" | "dataJson">,
-  business: ReportBusiness,
+  business: ReportBusiness & MailTenant,
   opts?: AppsScriptOptions,
 ): Promise<void> {
-  await callAppsScript({ type: "monthly_report", ...buildMonthlyReportPayload(snapshot, business) }, opts);
+  await mailReport(business, buildMonthlyReportPayload(snapshot, business), opts);
 }
 
 /** A TEST payload for any report (live or locked): owner only, flagged so the script writes it to the TEST workbook and labels everything TEST. */

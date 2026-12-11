@@ -1,4 +1,4 @@
-import { callAppsScript } from "@/lib/apps-script";
+import { mailNotice, type MailTenant } from "@/lib/report/mailer";
 import { claimLock, claimPeriodJob, finishPeriodJob, releaseLock } from "@/lib/system/job-lock";
 import type { TenantScope } from "@/lib/system/scope";
 import { appUrl, tenantPath } from "@/lib/paths";
@@ -8,7 +8,7 @@ import { loadTxnViews } from "@/lib/review/queries";
 import { reviewQueue } from "@/lib/review/view";
 import { runManualSync, SYNC_JOB, SYNC_STALE_AFTER } from "@/lib/sync-now";
 
-type Business = { id: string; slug: string; name: string; timezone: string; salesTaxInRevenue: boolean; ownerEmail: string; ccEmail: string | null };
+type Business = MailTenant & { id: string; slug: string; name: string; timezone: string; salesTaxInRevenue: boolean; ownerEmail: string; ccEmail: string | null };
 
 const recipients = (b: Business) => [...new Set([b.ownerEmail, b.ccEmail].filter((e): e is string => !!e))];
 
@@ -18,7 +18,7 @@ function base(business: Business) {
     timezone: business.timezone,
     claim: (job: string, period: string) => claimPeriodJob(business.id, job, period),
     finish: (job: string, period: string, error?: string) => finishPeriodJob(business.id, job, period, error),
-    notify: (subject: string, body: string) => callAppsScript({ type: "notice", to: recipients(business), subject, body }),
+    notify: (subject: string, body: string) => mailNotice(business, { to: recipients(business), subject, body }),
     link: (sub: string) => appUrl(tenantPath(business.slug, sub)),
   };
 }

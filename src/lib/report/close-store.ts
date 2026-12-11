@@ -1,13 +1,13 @@
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import type { MonthSnapshot } from "@/generated/prisma/client";
-import { callAppsScript } from "@/lib/apps-script";
 import { asReport, buildMonthlyReportPayload, buildTestPayload, sendMonthlyReport } from "@/lib/report";
 import { buildLiveReport } from "@/lib/report/load";
+import { mailReport, type MailTenant } from "@/lib/report/mailer";
 import type { CloseDeps, Snapshot } from "@/lib/report/close-month";
 import type { FileDeps } from "@/lib/report/file-months";
 import { lockMonth, recordDelivery } from "@/lib/snapshots";
 
-type Business = { id: string; name: string; timezone: string; salesTaxInRevenue: boolean; ownerEmail: string; ccEmail: string | null };
+type Business = MailTenant & { id: string; name: string; timezone: string; salesTaxInRevenue: boolean; ownerEmail: string; ccEmail: string | null };
 
 type Client = Parameters<typeof buildLiveReport>[0];
 
@@ -38,7 +38,7 @@ export function prismaCloseDeps(db: Client & Pick<PrismaClient, "monthSnapshot" 
     sendTest: async (month, report) => {
       const stored = asReport(report);
       if (!stored) throw new Error("That month's report is in an older format");
-      await callAppsScript({ type: "monthly_report", ...buildTestPayload(stored, business, month) });
+      await mailReport(business, buildTestPayload(stored, business, month));
     },
     audit: async (action, payload) => {
       await db.auditLog.create({ data: { businessId: business.id, actor, action, entity: "MonthSnapshot", payload: payload as Prisma.InputJsonValue } });
@@ -52,7 +52,7 @@ export function prismaFileDeps(db: Parameters<typeof prismaCloseDeps>[0], busine
     ...prismaCloseDeps(db, business, actor, now),
     file: async (snap) => {
       const payload = buildMonthlyReportPayload({ month: snap.month, status: "LOCKED", dataJson: snap.dataJson as never }, business);
-      await callAppsScript({ type: "monthly_report", ...payload, noEmail: true });
+      await mailReport(business, { ...payload, noEmail: true });
     },
   };
 }

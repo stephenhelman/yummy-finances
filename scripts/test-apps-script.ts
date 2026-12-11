@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { AppsScriptError, callAppsScript } from "../src/lib/apps-script";
 import { sendLoginEmail } from "../src/lib/email";
 import { buildMonthlyReportPayload, sendMonthlyReport } from "../src/lib/report";
+import { MailRefused, mailNotice, mailReport } from "../src/lib/report/mailer";
 
 const SECRET = "SUPERSECRETSCRIPTVALUE";
 const env = { APPS_SCRIPT_URL: "https://script.google.com/macros/s/ID/exec", APPS_SCRIPT_SECRET: SECRET };
@@ -44,7 +46,7 @@ async function main() {
   await assert.rejects(() => callAppsScript({ type: "ping" }, { env: { APPS_SCRIPT_URL: "u" }, fetchImpl: r.fetchImpl }), /APPS_SCRIPT_SECRET/);
 
   // mapper
-  const biz = { name: "Yummy", ownerEmail: "o@x.com", ccEmail: "o@x.com" };
+  const biz = { name: "Yummy", ownerEmail: "o@x.com", ccEmail: "o@x.com", slug: "shop", type: "BUSINESS" as const, workbookName: "Yummy Finances" as string | null };
   const mkLine = (key: string, label: string, cents: number) => ({ key, label, cents });
   const report = {
     label: "2026-09", salesTaxInRevenue: false,
@@ -72,6 +74,54 @@ async function main() {
   assert.throws(() => buildMonthlyReportPayload({ ...snap, dataJson: { sections: [] } }, biz), /no P&L report/, "the old snapshot shape is not a report");
   const r2 = rec();
   await sendMonthlyReport(snap, biz, { env, fetchImpl: r2.fetchImpl });
+
+  // ---- the tenant gate: workbook names, script versions, personal accounts
+  {
+    const versioned = (scriptVersion?: number) => {
+      const calls: Record<string, unknown>[] = [];
+      const fetchImpl = (async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        calls.push(body);
+        return new Response(JSON.stringify(body.type === "ping" && scriptVersion ? { ok: true, scriptVersion } : { ok: true }));
+      }) as unknown as typeof fetch;
+      return { calls, opts: { env, fetchImpl } };
+    };
+    const note = { to: ["o@x.com"], subject: "s", body: "b" };
+    const payload = buildMonthlyReportPayload(snap, biz);
+    const llc = { slug: "other-llc", type: "BUSINESS" as const, workbookName: "Other LLC Books" };
+
+    // the shop: no ping, its own name (or none, which the script reads as "Yummy Finances"), the test one for tests
+    const s1 = versioned();
+    await mailReport(biz, payload, s1.opts);
+    await mailReport(biz, { ...payload, test: true }, s1.opts);
+    await mailReport({ ...biz, workbookName: null }, payload, s1.opts);
+    assert.deepEqual(s1.calls.map((c) => [c.type, c.workbookName]), [["monthly_report", "Yummy Finances"], ["monthly_report", "Yummy Finances TEST"], ["monthly_report", undefined]]);
+
+    // anyone else: only with a script that knows workbookName
+    for (const old of [versioned(), versioned(1)]) {
+      await assert.rejects(mailReport(llc, payload, old.opts), MailRefused);
+      await assert.rejects(mailNotice(llc, note, old.opts), MailRefused);
+      assert.deepEqual(old.calls.map((c) => c.type), ["ping", "ping"], "nothing but the version check was sent");
+    }
+    const current = versioned(2);
+    await mailReport(llc, payload, current.opts);
+    await mailNotice(llc, note, current.opts);
+    assert.deepEqual(current.calls.filter((c) => c.type !== "ping").map((c) => [c.type, c.workbookName]), [["monthly_report", "Other LLC Books"], ["notice", undefined]]);
+    await assert.rejects(mailReport({ ...llc, workbookName: null }, payload, current.opts), /no report workbook name/);
+
+    // a personal account: no call at all, not even a ping
+    const quiet = versioned(2);
+    const me = { slug: "me", type: "PERSONAL" as const, workbookName: "Mine" };
+    for (const attempt of [() => mailReport(me, payload, quiet.opts), () => mailReport(me, { ...payload, test: true }, quiet.opts), () => mailReport(me, { ...payload, noEmail: true }, quiet.opts), () => mailNotice(me, note, quiet.opts)]) {
+      await assert.rejects(attempt(), /personal account/);
+    }
+    assert.deepEqual(quiet.calls, []);
+
+    // and nothing else talks to the script about a tenant
+    const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === "generated" ? [] : walk(`${dir}/${e.name}`)) : [`${dir}/${e.name}`]));
+    const callers = walk("src").filter((f) => /\bcallAppsScript\b/.test(readFileSync(f, "utf8"))).sort();
+    assert.deepEqual(callers, ["src/lib/apps-script.ts", "src/lib/email.ts", "src/lib/report/mailer.ts"]);
+  }
   assert.equal(r2.calls[0].body.type, "monthly_report");
   assert.equal(r2.calls[0].body.secret, SECRET);
   console.log("apps-script ok");

@@ -10,6 +10,8 @@
  */
 
 var BRAND = 'Yummy Finances';
+// Bump when the app starts relying on something new; `ping` reports it. 2 = monthly_report takes workbookName.
+var SCRIPT_VERSION = 2;
 var MONTH_TAB_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 var EMAIL_RE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 
@@ -18,7 +20,7 @@ function doPost(e) {
     var req = parseRequest_(e);
     if (!req) return json_({ ok: false, error: 'unauthorized' });
     switch (req.type) {
-      case 'ping': return json_({ ok: true });
+      case 'ping': return json_({ ok: true, scriptVersion: SCRIPT_VERSION });
       case 'login_email': return json_(handleLoginEmail_(req));
       case 'monthly_report': return json_(handleMonthlyReport_(req));
       case 'notice': return json_(handleNotice_(req));
@@ -117,6 +119,7 @@ function handleNotice_(req) {
  *  lines:    [{section, label, cents}]
  *  netCents (optional), netAfterSection? (print Net Income after this section; default: last),
  *  cashNotes: string[], warnings: string[], recipients: string[],
+ *  workbookName? (the workbook to write, without the year; absent = "Yummy Finances". A test always goes to a name ending " TEST"),
  *  noEmail? (true = write the month tab and rebuild the YTD Summary tab, but export no PDF and send NO email; recipients may then be empty),
  *  test? (true = a TEST send: separate "Yummy Finances TEST <year>" workbook; the title, PDF name, subject and email all say TEST)
  */
@@ -133,9 +136,10 @@ function handleMonthlyReport_(req) {
   var warnings = (req.warnings || []).map(String);
   var cashNotes = (req.cashNotes || []).map(String);
 
-  var ss = getOrCreateWorkbook_(year, test);
+  var workbook = workbookName_(req.workbookName, test);
+  var ss = getOrCreateWorkbook_(workbook + ' ' + year);
   var sheet = writeMonthTab_(ss, tab, test ? 'TEST - NOT A REAL REPORT - ' + business : business, req, warnings, cashNotes);
-  rebuildYtd_(ss);
+  rebuildYtd_(ss, workbook.replace(/ TEST$/, ''));
   SpreadsheetApp.flush();
   // filing only: the tab and the YTD row are written, nothing is exported or emailed
   if (noEmail) return { ok: true, emailed: false, sheetUrl: ss.getUrl() + '#gid=' + sheet.getSheetId() };
@@ -161,8 +165,20 @@ function handleMonthlyReport_(req) {
   return { ok: true, sheetUrl: url + '#gid=' + sheet.getSheetId() };
 }
 
-function getOrCreateWorkbook_(year, test) {
-  var name = (test ? 'Yummy Finances TEST ' : 'Yummy Finances ') + year;
+/** The workbook's name without the year. A test can never name a real workbook, nor a real report a TEST one. */
+function workbookName_(asked, test) {
+  var name = BRAND;
+  if (asked !== undefined && asked !== null) {
+    if (typeof asked !== 'string' || !asked.trim() || asked.length > 80 || /[\x00-\x1f]/.test(asked)) throw new Error('invalid workbookName');
+    name = asked.trim();
+  }
+  var base = name.replace(/ TEST$/, '');
+  if (!test && base !== name) throw new Error('invalid workbookName');
+  return test ? base + ' TEST' : base;
+}
+
+/** The spreadsheet with exactly this name in the configured Drive folder, creating it there if there is none. */
+function getOrCreateWorkbook_(name) {
   var folderId = PropertiesService.getScriptProperties().getProperty('DRIVE_FOLDER_ID');
   var folder = folderId ? DriveApp.getFolderById(folderId) : DriveApp.getRootFolder();
   var files = folder.getFilesByName(name);
@@ -236,7 +252,7 @@ function writeMonthTab_(ss, tab, business, req, warnings, cashNotes) {
 }
 
 /** Rebuilds "YTD Summary" from the month tabs: one column per month present, plus a total. */
-function rebuildYtd_(ss) {
+function rebuildYtd_(ss, workbook) {
   var months = ss.getSheets().map(function (s) { return s.getName(); }).filter(function (n) { return MONTH_TAB_RE.test(n); }).sort();
   var ytd = ss.getSheetByName('YTD Summary') || ss.insertSheet('YTD Summary', 0);
   ytd.clear();
@@ -275,7 +291,7 @@ function rebuildYtd_(ss) {
     });
   });
 
-  var header = ['Yummy Finances YTD'].concat(months, ['Total']);
+  var header = [(workbook || BRAND) + ' YTD'].concat(months, ['Total']);
   var out = [header], kinds = ['header'];
   function addRow(label, key, kind) {
     var row = [label], sum = 0;

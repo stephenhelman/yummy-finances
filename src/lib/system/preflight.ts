@@ -1,6 +1,7 @@
 import { readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { callAppsScript } from "@/lib/apps-script";
+import { appsScriptVersion } from "@/lib/apps-script";
+import { WORKBOOK_SCRIPT_VERSION } from "@/lib/report/mailer";
 import { cloverErrorCode, loadClover } from "@/lib/clover/credentials";
 import { decrypt, encrypt, hasPreviousKey, probeKey } from "@/lib/crypto";
 import { db } from "@/lib/db";
@@ -114,8 +115,13 @@ export async function runPreflight(opts: { context: "cli" | "server"; env?: Node
   if (has("APPS_SCRIPT_URL") && has("APPS_SCRIPT_SECRET")) {
     out.push(
       ...(await attempt("apps script: ping", env, async () => {
-        await callAppsScript({ type: "ping" }, { env, timeoutMs: 20_000 });
-        return { name: "apps script: ping", status: "pass", message: "web app reachable and accepted the secret" };
+        const version = await appsScriptVersion({ env, timeoutMs: 20_000 });
+        return [
+          { name: "apps script: ping", status: "pass", message: "web app reachable and accepted the secret" },
+          version >= WORKBOOK_SCRIPT_VERSION
+            ? { name: "apps script: version", status: "pass", message: `version ${version}` }
+            : { name: "apps script: version", status: "warn", message: `version ${version}, older than ${WORKBOOK_SCRIPT_VERSION}: publish apps-script/Code.gs as a new version (apps-script/README.md). Only the shop can send until then.` },
+        ];
       })),
     );
   }

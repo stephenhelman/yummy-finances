@@ -130,5 +130,34 @@ assert.ok(!/TEST/.test(sent.at(-1)!.subject));
   assert.equal(sent.length, mailsBefore, "refused requests send nothing");
 }
 
+// ---- workbookName: a tenant's own workbook; absent = "Yummy Finances" (above), and a test never lands in a real one
+{
+  const named = (extra: object) => ({ ...payload(), month: 9, ...extra });
+  const url = (r: unknown) => (r as { sheetUrl: string }).sheetUrl.replace(/#.*/, "").replace("https://sheets.example/", "");
+  assert.equal(url(api.handleMonthlyReport_(named({ workbookName: "Other LLC" }))), "Other LLC 2026");
+  assert.equal(books.get("Other LLC 2026")!.getSheetByName("YTD Summary")!.rows[0][0], "Other LLC YTD");
+  assert.equal(url(api.handleMonthlyReport_(named({ workbookName: "Other LLC TEST", test: true }))), "Other LLC TEST 2026");
+  assert.equal(url(api.handleMonthlyReport_(named({ workbookName: "Other LLC", test: true }))), "Other LLC TEST 2026", "a test is a TEST whatever it names");
+  assert.equal(url(api.handleMonthlyReport_(named({ workbookName: "Yummy Finances TEST", test: true }))), "Yummy Finances TEST 2026", "what the app sends for the shop is the same file as before");
+  const before = created.length, mails = sent.length;
+  for (const bad of [{ workbookName: "Yummy Finances TEST" }, { workbookName: "" }, { workbookName: "   " }, { workbookName: 5 }, { workbookName: "x".repeat(81) }, { workbookName: "a\nb" }]) {
+    assert.throws(() => api.handleMonthlyReport_(named(bad)), /invalid workbookName/, JSON.stringify(bad));
+  }
+  assert.deepEqual([created.length, sent.length], [before, mails], "a refused name creates and sends nothing");
+}
+
+// ---- ping says which version is published (what the app checks before sending for any tenant but the shop)
+{
+  const signed: Record<string, unknown> = {
+    ...fakes,
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => (k === "APPS_SCRIPT_SECRET" ? "s".repeat(20) : null) }) },
+    ContentService: { MimeType: { JSON: "json" }, createTextOutput: (text: string) => ({ setMimeType: () => text }) },
+  };
+  const post = new Function(...Object.keys(signed), `${src}\nreturn doPost;`)(...Object.values(signed)) as (e: unknown) => string;
+  const ask = (body: object) => JSON.parse(post({ postData: { contents: JSON.stringify(body) } }));
+  assert.deepEqual(ask({ type: "ping", secret: "s".repeat(20) }), { ok: true, scriptVersion: 2 });
+  assert.deepEqual(ask({ type: "ping", secret: "wrong" }), { ok: false, error: "unauthorized" }, "no version without the secret");
+}
+
 // ---- routing: an unknown type is still refused
 console.log("apps-script handlers: all checks passed");
