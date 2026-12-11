@@ -187,7 +187,8 @@ async function main() {
     const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => { const p = join(dir, f); return statSync(p).isDirectory() ? (f === "generated" || f === "node_modules" ? [] : walk(p)) : /\.(ts|tsx)$/.test(f) ? [p] : []; });
     const offenders = walk(join(process.cwd(), "src"))
       .map((p) => ({ rel: relative(process.cwd(), p), text: readFileSync(p, "utf8") }))
-      .filter(({ rel, text }) => /\bbankTransaction\b/.test(text) && !allowed(rel) && !/requireClassification|classificationReady/.test(text))
+      // deleting rows (and filtering that delete through them) reads no classification
+      .filter(({ rel, text }) => /\bbankTransaction\b/.test(text.replace(/\bbankTransaction\.deleteMany\b|\bbankTransaction: \{ account \}/g, "")) && !allowed(rel) && !/requireClassification|classificationReady/.test(text))
       .map(({ rel }) => rel);
     assert.deepEqual(offenders, [], `these files read bank transactions without checking classification readiness (use requireClassification, or add to the allowlist if they only write raw rows or are part of the rules engine): ${offenders.join(", ")}`);
   }

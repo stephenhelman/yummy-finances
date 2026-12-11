@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { PrismaClient } from "../src/generated/prisma/client";
 import { loadBankCard } from "../src/lib/dashboard";
-import { systemScope } from "../src/lib/system/scope";
+import { systemScope, tenantScope } from "../src/lib/system/scope";
 import { claimLock, releaseLock } from "../src/lib/system/job-lock";
 import { mergeCategories, moveToGroup, previewMerge, renameCategory, renameGroup } from "../src/lib/review/category-admin";
 import { prismaClassifyStore } from "../src/lib/review/prisma-store";
@@ -371,6 +371,30 @@ async function main() {
 
     // ============ case 2: the database refuses a row that points at another tenant's row
     await tenantMatching(client, a, b, [dbA, dbB]);
+
+    // ============ removing a bank connection takes its history with it, children first
+    {
+      const scope = systemScope(b.id, client);
+      const newItem = { plaidItemId: "gone-item", environment: "sandbox", accessTokenEnc: "x", institutionId: "ins_gone", institutionName: "Gone Bank" };
+      const accounts = [{ plaidAccountId: "gone-acct", name: "Gone" }];
+      const item = await scope.banks.createWithAccounts(newItem, accounts);
+      const account = await client.bankAccount.findFirstOrThrow({ where: { plaidItemId: item.id } });
+      const at = new Date("2026-06-12T00:00:00Z");
+      const txn = await client.bankTransaction.create({ data: { businessId: b.id, accountId: account.id, plaidTransactionId: "gone-txn", date: at, amountCents: 1, rawDescription: "GONE" } });
+      await client.settlement.create({ data: { businessId: b.id, bankTransactionId: txn.id, periodStart: at, periodEnd: at, depositCents: 1, cloverGrossCents: 1, impliedFeeCents: 0, matchStatus: "MATCHED" } });
+      const counts = async () => [await client.plaidItem.count(), await client.bankAccount.count(), await client.bankTransaction.count(), await client.settlement.count()];
+      const before = await counts();
+
+      // the same bank again is refused by the database and leaves no rows behind
+      await rejected(client, "P2002", scope.banks.createWithAccounts({ ...newItem, plaidItemId: "gone-again" }, [{ plaidAccountId: "gone-acct-2", name: "Gone" }]), "duplicate institution");
+      assert.deepEqual(await counts(), before);
+
+      await refused(systemScope(a.id, client).banks.removeWithHistory(item.id), /not this tenant's/);
+      await refused(tenantScope({ businessId: b.id, role: "VIEWER" }, client).banks.removeWithHistory(item.id), /read-only/);
+      assert.deepEqual(await counts(), before);
+      await scope.banks.removeWithHistory(item.id);
+      assert.deepEqual(await counts(), before.map((n) => n - 1));
+    }
 
     // ============ cases that need later steps
     for (const [n, what, step] of [

@@ -18,9 +18,7 @@ export async function removeSandbox(businessId: string): Promise<number> {
     } catch (e) {
       console.warn(`itemRemove failed for sandbox item (continuing): ${plaidErrorSummary(e)}`);
     }
-    await scope.db.bankTransaction.deleteMany({ where: { account: { plaidItemId: it.id } } });
-    await scope.db.bankAccount.deleteMany({ where: { plaidItemId: it.id } });
-    await scope.banks.remove(it.id);
+    await scope.banks.removeWithHistory(it.id);
   }
   return items.length;
 }

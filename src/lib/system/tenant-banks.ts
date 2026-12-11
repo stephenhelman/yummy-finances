@@ -54,6 +54,22 @@ export function tenantBanks(ctx: TenantContext, client: PrismaClient = db) {
       });
     },
 
+    /**
+     * Deletes the connection with its accounts, their transactions and their settlements. The tenant foreign keys are
+     * ON DELETE RESTRICT, so it goes children first, in one transaction.
+     */
+    async removeWithHistory(id: string): Promise<void> {
+      forWrite();
+      await client.$transaction(async (tx) => {
+        if (!(await tx.plaidItem.findFirst({ where: { id, businessId }, select: { id: true } }))) throw new TenantViolation("That bank connection is not this tenant's");
+        const account = { plaidItemId: id };
+        await tx.settlement.deleteMany({ where: { businessId, bankTransaction: { account } } });
+        await tx.bankTransaction.deleteMany({ where: { businessId, account } });
+        await tx.bankAccount.deleteMany({ where: { businessId, plaidItemId: id } });
+        await tx.plaidItem.deleteMany({ where: { id, businessId } });
+      });
+    },
+
     /** Deletes the connection row only (its accounts and transactions must be gone first). */
     async remove(id: string): Promise<void> {
       forWrite();
