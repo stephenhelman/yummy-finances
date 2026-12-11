@@ -18,8 +18,6 @@ export const REQUIRED_VARS = [
   "PLAID_CLIENT_ID",
   "PLAID_SECRET",
   "PLAID_ENV",
-  "CLOVER_MERCHANT_ID",
-  "CLOVER_API_TOKEN",
   "BUSINESS_TIMEZONE",
 ] as const;
 

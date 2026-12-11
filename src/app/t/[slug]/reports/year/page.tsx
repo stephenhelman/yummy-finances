@@ -5,7 +5,7 @@ import { TrendChart } from "@/components/trend-chart";
 import { YearTableView } from "@/components/year-table";
 import { tenantPath } from "@/lib/paths";
 import { requireTenant } from "@/lib/system/request-tenant";
-import { cloverSource } from "@/lib/clover/credentials";
+import { hasPos } from "@/lib/clover/credentials";
 import { currentMonth } from "@/lib/dates";
 import { monthLabel } from "@/lib/format";
 import { formatCents } from "@/lib/money";
@@ -35,7 +35,7 @@ export default async function YearPage({ params, searchParams }: { params: Promi
     );
   }
   const { table, chart, hasLastYear } = await loadYear(scope.db, business, year);
-  const pos = await cloverSource(scope.db, business);
+  const pos = await hasPos(scope.db, business);
   const c = table.cash;
   const last = table.columns.at(-1);
 

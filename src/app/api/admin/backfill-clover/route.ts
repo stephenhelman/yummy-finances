@@ -36,7 +36,7 @@ export async function POST(request: Request) {
   try {
     const clover = await loadClover(scope.db, business);
     if (!clover) return NextResponse.json({ ok: true, complete: true, message: "no POS connected", months: [] });
-    const report = await syncCloverMonth(scope.db, { businessId: business.id, timezone: business.timezone, month: plan.target, lookbackMonths: plan.lookbackMonths, maxOrdersById: ORDERS_BY_ID_PER_MONTH, client: clover.client });
+    const report = await syncCloverMonth(scope.db, { businessId: business.id, timezone: business.timezone, month: plan.target, lookbackMonths: plan.lookbackMonths, maxOrdersById: ORDERS_BY_ID_PER_MONTH, client: clover });
     await recordCloverStatus(scope.db, business.id, null);
     const months = report.months.map((m) => ({
       month: m.month,

@@ -28,7 +28,7 @@ async function main() {
   const targets = Array.from({ length: Math.ceil(12 / step) }, (_, i) => `${year}-${String((i + 1) * step).padStart(2, "0")}`);
   const totals = { payments: 0, refunds: 0, orders: 0, created: 0 };
   for (const month of targets) {
-    const r = await syncCloverMonth(tenant, { businessId: business.id, timezone: business.timezone, month, maxOrdersById: Infinity, client: clover.client });
+    const r = await syncCloverMonth(tenant, { businessId: business.id, timezone: business.timezone, month, maxOrdersById: Infinity, client: clover });
     for (const m of r.months) {
       totals.payments += m.payments.fetched; totals.refunds += m.refunds.fetched; totals.orders += m.orders?.fetched ?? 0;
       totals.created += m.payments.created + m.refunds.created + (m.orders?.created ?? 0);

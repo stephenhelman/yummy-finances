@@ -50,12 +50,12 @@ export async function loadBankCard(scope: TenantScope): Promise<BankCardState> {
 export type CloverCheck = { ok: true; name: string } | { ok: false; message: string };
 
 /** Lightweight GET /merchants/{mId}. Never throws; the message is safe to show. */
-export async function checkClover(db: ConnectorDb, tenant: { id: string; slug: string }): Promise<CloverCheck> {
+export async function checkClover(db: ConnectorDb, tenant: { id: string }): Promise<CloverCheck> {
   let client: CloverClient;
   try {
     const clover = await loadClover(db, tenant);
     if (!clover) return { ok: false, message: "Clover isn't set up yet." };
-    client = clover.client;
+    client = clover;
   } catch (e) {
     return { ok: false, message: e instanceof CloverCredentialsError ? e.message : "Clover isn't set up yet." };
   }

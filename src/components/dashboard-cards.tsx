@@ -18,7 +18,7 @@ export function CloverCardSkeleton() {
 }
 
 /** Streams in after the page: it makes a live call to Clover. */
-export async function CloverCard({ db, tenant, lastSyncedAt, timezone }: { db: ConnectorDb; tenant: { id: string; slug: string }; lastSyncedAt: Date | null; timezone: string }) {
+export async function CloverCard({ db, tenant, lastSyncedAt, timezone }: { db: ConnectorDb; tenant: { id: string }; lastSyncedAt: Date | null; timezone: string }) {
   const clover = await checkClover(db, tenant);
   return (
     <section className="card" aria-labelledby="clover-h">

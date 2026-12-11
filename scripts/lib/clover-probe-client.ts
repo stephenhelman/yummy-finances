@@ -9,5 +9,5 @@ export async function probeClient() {
   const clover = await loadClover(systemScope(business.id).db, business);
   await db.$disconnect();
   if (!clover) console.log("No POS connected for this tenant. Nothing to probe.");
-  return clover?.client ?? null;
+  return clover;
 }

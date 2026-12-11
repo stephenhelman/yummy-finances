@@ -25,7 +25,7 @@ async function main() {
   const h = await tenantHarness();
   const { client, shop, other } = h;
   const { systemScope } = await import("../src/lib/system/scope");
-  const { cloverSource, loadClover, CloverCredentialsError } = await import("../src/lib/clover/credentials");
+  const { hasPos, loadClover, CloverCredentialsError } = await import("../src/lib/clover/credentials");
   const { importCloverConnector, ImportRefused } = await import("../src/lib/clover/import");
   const { encrypt, probeKey } = await import("../src/lib/crypto");
   const { allStoresFor, rotateAll } = await import("../src/lib/system/rotate-tokens");
@@ -41,24 +41,18 @@ async function main() {
   const OTHER = { id: other.id, slug: "other-llc" };
   const env = { CLOVER_MERCHANT_ID: "ENVMERCHANT", CLOVER_API_TOKEN: TOKEN };
   const asks = async (r: Awaited<ReturnType<typeof loadClover>>, f: ReturnType<typeof fakeClover>) => {
-    await r!.client.getMerchant();
+    await r!.getMerchant();
     return f.calls.at(-1)!;
   };
 
   try {
-    // ---- precedence with no row: env for the shop only, otherwise no POS
-    const f = fakeClover();
-    const viaEnv = await loadClover(dbShop, SHOP, { env, fetchImpl: f.fetchImpl, now: 0 });
-    assert.equal(viaEnv!.source, "env");
-    assert.deepEqual(await asks(viaEnv, f), { merchantId: "ENVMERCHANT", auth: `Bearer ${TOKEN}` });
+    // ---- no row, no POS: the environment's credentials are not a source, for the shop either
+    Object.assign(process.env, env);
+    assert.equal(await loadClover(dbShop, SHOP, { env }), null);
     assert.equal(await loadClover(dbOther, OTHER, { env }), null);
-    assert.equal(await cloverSource(dbOther, OTHER, env), null);
-    assert.equal(await loadClover(dbShop, SHOP, { env: {} }), null);
-    const warnings = () => logged.filter((l) => l.includes("no Connector yet")).length;
-    await loadClover(dbShop, SHOP, { env, now: 59 * 60_000 });
-    assert.equal(warnings(), 1, "logged once within the hour");
-    await loadClover(dbShop, SHOP, { env, now: 61 * 60_000 });
-    assert.equal(warnings(), 2);
+    assert.equal(await hasPos(dbShop, SHOP), false);
+    delete process.env.CLOVER_MERCHANT_ID;
+    delete process.env.CLOVER_API_TOKEN;
 
     // ---- a tenant with no POS: sync says so and nothing fails
     const { summary } = await runAndRecordManualSync({ ...systemScope(other.id, client), banks: { ...systemScope(other.id, client).banks, list: (async () => []) as never } }, { ...OTHER, timezone: "America/Denver" }, "t");
@@ -81,50 +75,58 @@ async function main() {
     await run();
     assert.equal(await client.connector.count(), 1);
 
-    // ---- the connector beats the environment
+    // ---- the connector is what is used, whatever the environment says
     const c = fakeClover();
     const stored = await loadClover(dbShop, SHOP, { env: { CLOVER_MERCHANT_ID: "IGNORED", CLOVER_API_TOKEN: "ignored" }, fetchImpl: c.fetchImpl });
-    assert.equal(stored!.source, "connector");
     assert.deepEqual(await asks(stored, c), { merchantId: "ENVMERCHANT", auth: `Bearer ${TOKEN}` });
 
     // ---- tenant B can never load A's connector, whatever it asks with
-    assert.equal(await loadClover(dbOther, OTHER, { env: {} }), null);
-    for (const asked of [SHOP, { id: shop.id, slug: "other-llc" }]) await assert.rejects(loadClover(dbOther, asked, { env }), /another tenant/, "B's client, A's id");
-    await assert.rejects(cloverSource(dbOther, SHOP, env), /another tenant/);
-    // the shop's slug on B's own id still finds no row of A's
-    assert.equal(await loadClover(dbOther, { id: other.id, slug: "shop" }, { env: {} }), null);
+    assert.equal(await loadClover(dbOther, OTHER), null);
+    await assert.rejects(loadClover(dbOther, SHOP), /another tenant/, "B's client, A's id");
+    await assert.rejects(hasPos(dbOther, SHOP), /another tenant/);
     assert.deepEqual(await dbOther.connector.findMany(), []);
     assert.equal((await dbOther.connector.updateMany({ where: { id: first.id }, data: { status: "ERROR" } })).count, 0);
     await assert.rejects(async () => void (await dbOther.connector.findMany({ where: { businessId: shop.id } })), /another tenant/);
     // one merchant can't feed two tenants (last, as the failed insert drops PGlite's socket connection)
     await client.connector.create({ data: { businessId: other.id, type: "CLOVER", externalId: "THEIRS", credentialsEnc: encrypt("their-token") } });
 
-    // ---- preflight: the stored credentials, the merchant and the timezone; a warning while the env fallback is in use
+    // ---- preflight: every POS tenant needs an OK connector; the checked one's credentials, merchant and timezone are tried
     {
       const { runPreflight } = await import("../src/lib/system/preflight");
       const realFetch = globalThis.fetch;
       let zone = "America/Denver";
       globalThis.fetch = (async () => new Response(JSON.stringify({ name: "Fake Merchant", timezone: zone }))) as typeof fetch;
-      const clover = async (tenant: string) =>
-        (await runPreflight({ context: "cli", tenant, env: { DATABASE_URL: "postgresql://unused", ...env } as unknown as NodeJS.ProcessEnv })).filter((x) => x.name.startsWith("clover:")).map((x) => [x.name, x.status]);
-      const ok = [["clover: connector", "pass"], ["clover: merchant", "pass"], ["clover: timezone", "pass"]];
-      assert.deepEqual(await clover("shop"), ok);
-      zone = "America/Chicago";
-      assert.deepEqual((await clover("shop"))[2], ["clover: timezone", "fail"]);
-      zone = "America/Denver";
-      await client.connector.deleteMany({ where: { businessId: shop.id } });
-      assert.deepEqual(await clover("shop"), [["clover: connector", "warn"], ok[1], ok[2]]);
+      const clover = async (tenant: string) => {
+        const all = await runPreflight({ context: "cli", tenant, env: { DATABASE_URL: "postgresql://unused" } as unknown as NodeJS.ProcessEnv });
+        return Object.fromEntries(all.filter((x) => x.name.startsWith("clover:")).map((x) => [x.name.slice(8), `${x.status}: ${x.message}`]));
+      };
+      const status = (r: Record<string, string>) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.split(":")[0]]));
+
       await client.connector.deleteMany({ where: { businessId: other.id } });
-      assert.deepEqual(await clover("other-llc"), [["clover: connector", "info"]]);
+      const r = await clover("shop");
+      assert.deepEqual(status(r), { "POS tenants": "fail", connector: "pass", merchant: "pass", timezone: "pass" });
+      assert.match(r["POS tenants"], /other-llc/);
+      assert.doesNotMatch(r["POS tenants"], /\bshop\b/);
+      assert.deepEqual(status(await clover("other-llc")), { "POS tenants": "fail", connector: "info" });
+
+      // a tenant that doesn't take POS sales needs none
+      await client.business.update({ where: { id: other.id }, data: { incomeSource: "BANK" } });
+      assert.equal(status(await clover("shop"))["POS tenants"], "pass");
+      await client.business.update({ where: { id: other.id }, data: { incomeSource: "POS" } });
+      await client.connector.create({ data: { businessId: other.id, type: "CLOVER", externalId: "THEIRS", credentialsEnc: encrypt("their-token"), status: "OK" } });
+      assert.deepEqual(status(await clover("shop")), { "POS tenants": "pass", connector: "pass", merchant: "pass", timezone: "pass" });
+      await client.connector.updateMany({ where: { businessId: other.id }, data: { status: "ERROR" } });
+      assert.match((await clover("shop"))["POS tenants"], /^fail: .*other-llc/);
+      await client.connector.updateMany({ where: { businessId: other.id }, data: { status: "OK" } });
+      zone = "America/Chicago";
+      assert.equal(status(await clover("shop")).timezone, "fail");
       globalThis.fetch = realFetch;
-      await run();
-      await client.connector.create({ data: { businessId: other.id, type: "CLOVER", externalId: "THEIRS", credentialsEnc: encrypt("their-token") } });
     }
 
     // ---- an unreadable row is an error, never a fallback
     const goodKey = process.env.ENCRYPTION_KEY!;
     process.env.ENCRYPTION_KEY = key();
-    await assert.rejects(loadClover(dbShop, SHOP, { env }), CloverCredentialsError);
+    await assert.rejects(loadClover(dbShop, SHOP), CloverCredentialsError);
     process.env.ENCRYPTION_KEY = goodKey;
 
     // ---- rotation covers connectors, and reports both kinds
@@ -142,7 +144,7 @@ async function main() {
     Object.assign(console, real);
     await h.close();
   }
-  console.log("ok  connectors: precedence, no POS, import, tenant isolation, rotation");
+  console.log("ok  connectors: no env fallback, no POS, preflight, import, tenant isolation, rotation");
 }
 
 main().catch((e) => {

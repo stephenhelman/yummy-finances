@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { BankCard, CloverCard, CloverCardSkeleton, ReportsCard, RevenueCard, ReviewCard, TaxNote } from "@/components/dashboard-cards";
 import { tenantPath } from "@/lib/paths";
 import { requireTenant } from "@/lib/system/request-tenant";
-import { cloverSource } from "@/lib/clover/credentials";
+import { hasPos } from "@/lib/clover/credentials";
 import { loadDashboard, loadReviewCard } from "@/lib/dashboard";
 import { dayOfMonth, monthLabel } from "@/lib/format";
 import { getLastCloverSyncAt } from "@/lib/sync-now";
@@ -15,7 +15,7 @@ export default async function Dashboard({ params }: { params: Promise<{ slug: st
   const { business, scope } = await requireTenant((await params).slug, "VIEWER");
   const base = tenantPath(business.slug);
   const now = new Date();
-  const [d, cloverSyncedAt, pos] = await Promise.all([loadDashboard(scope, business, now), getLastCloverSyncAt(scope.db, business.id), cloverSource(scope.db, business)]);
+  const [d, cloverSyncedAt, pos] = await Promise.all([loadDashboard(scope, business, now), getLastCloverSyncAt(scope.db, business.id), hasPos(scope.db, business)]);
   const review = await loadReviewCard(scope, business, d.currentMonth);
 
   const today = dayOfMonth(now, business.timezone);

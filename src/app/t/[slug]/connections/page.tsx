@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { requireTenant } from "@/lib/system/request-tenant";
 import { formatDateTime } from "@/lib/format";
-import { cloverSource } from "@/lib/clover/credentials";
 import { PlaidItemUnusableError, unlockItemToken } from "@/lib/plaid-item";
 import { resolvePlaidEnv } from "@/lib/plaid-config";
 import { RECONNECT_STATUSES } from "@/lib/plaid-health";
@@ -43,12 +42,12 @@ export default async function ConnectionsPage({ params }: { params: Promise<{ sl
   // encrypted with another key. Say so plainly instead of failing.
   const otherEnvItems = envError ? [] : await scope.banks.listOtherEnvironments(env);
   const lastSync = await getLastSyncSummary(scope.db, business.id);
-  const pos = await cloverSource(scope.db, business);
   // never the credentials: only what the card shows
   const connector = await scope.db.connector.findFirst({
     where: { businessId: business.id, type: "CLOVER" },
     select: { externalName: true, status: true, lastCheckedAt: true, lastErrorCode: true },
   });
+  const pos = connector !== null;
 
   return (
     <>
@@ -136,17 +135,16 @@ export default async function ConnectionsPage({ params }: { params: Promise<{ sl
         );
       })}
 
-      {pos ? (
+      {connector ? (
         <section className="card" aria-labelledby="pos-h">
           <div className="card-title">
             <h2 id="pos-h">Point of sale</h2>
-            {connector ? <span className={`badge badge-${CONNECTOR[connector.status].tone}`}>{CONNECTOR[connector.status].label}</span> : null}
+            <span className={`badge badge-${CONNECTOR[connector.status].tone}`}>{CONNECTOR[connector.status].label}</span>
           </div>
-          <p>Clover{connector?.externalName ? ` · ${connector.externalName}` : ""}</p>
+          <p>Clover{connector.externalName ? ` · ${connector.externalName}` : ""}</p>
           <p className="small muted">
-            {connector
-              ? `${connector.lastCheckedAt ? `Last checked ${formatDateTime(connector.lastCheckedAt, business.timezone)}` : "Not checked yet"}${connector.lastErrorCode ? ` · ${connector.lastErrorCode}` : ""}`
-              : "Set up in the server's settings."}
+            {connector.lastCheckedAt ? `Last checked ${formatDateTime(connector.lastCheckedAt, business.timezone)}` : "Not checked yet"}
+            {connector.lastErrorCode ? ` · ${connector.lastErrorCode}` : ""}
           </p>
         </section>
       ) : null}

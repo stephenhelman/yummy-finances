@@ -1,5 +1,5 @@
 // The tenants that system routes (crons, release, backfill, bootstrap) work on. They are named explicitly: today only the
-// shop, because the environment's Clover and Apps Script settings are the shop's. Per-tenant settings (build step 14) turn
+// shop, because the environment's Apps Script settings are the shop's. Per-tenant settings (build step 14) turn
 // this into a list.
 import { db } from "@/lib/db";
 import { bootstrapTenants } from "@/lib/system/bootstrap-tenants";

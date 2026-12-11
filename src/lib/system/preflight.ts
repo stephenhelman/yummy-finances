@@ -72,7 +72,8 @@ export async function runPreflight(opts: { context: "cli" | "server"; env?: Node
     }
   }
 
-  // Clover: the checked tenant's own connector (or the shop's env fallback)
+  // Clover: every tenant that takes POS sales needs a working connector; the checked tenant's is also tried live
+  if (has("DATABASE_URL") && tenantId) out.push(...(await attempt("clover: POS tenants", env, () => posTenantsCheck())));
   if (has("DATABASE_URL") && tenantId) {
     const id: string = tenantId;
     out.push(...(await attempt("clover: merchant", env, () => cloverChecks(id, slug, env))));
@@ -126,31 +127,36 @@ async function cloverChecks(businessId: string, slug: string, env: NodeJS.Proces
   const tenant = await db.business.findUniqueOrThrow({ where: { id: businessId }, select: { timezone: true } });
   let clover: Awaited<ReturnType<typeof loadClover>>;
   try {
-    clover = await loadClover(db, { id: businessId, slug }, { env });
+    clover = await loadClover(db, { id: businessId }, { env });
   } catch (e) {
     if (cloverErrorCode(e) !== "UNREADABLE") throw e;
     return [{ name: "clover: connector", status: "fail", message: (e as Error).message }];
   }
   if (!clover) return [{ name: "clover: connector", status: "info", message: `no POS connected for "${slug}"` }];
 
-  const checks: Check[] = [];
-  if (clover.source === "env") checks.push({ name: "clover: connector", status: "warn", message: "no Connector yet: using CLOVER_MERCHANT_ID / CLOVER_API_TOKEN (import them: DEPLOY.md)" });
-  else {
-    const row = await db.connector.findFirstOrThrow({ where: { businessId, type: "CLOVER" }, select: { credentialsEnc: true } });
-    checks.push(
-      probeKey(row.credentialsEnc) === "current"
-        ? { name: "clover: connector", status: "pass", message: "stored credentials decrypt with the current key" }
-        : { name: "clover: connector", status: "fail", message: "stored with the PREVIOUS key: run rotate-tokens" },
-    );
-  }
-  await clover.client.getMerchant();
-  const props = await clover.client.getMerchantProperties();
+  const row = await db.connector.findFirstOrThrow({ where: { businessId, type: "CLOVER" }, select: { credentialsEnc: true } });
+  const checks: Check[] = [
+    probeKey(row.credentialsEnc) === "current"
+      ? { name: "clover: connector", status: "pass", message: "stored credentials decrypt with the current key" }
+      : { name: "clover: connector", status: "fail", message: "stored with the PREVIOUS key: run rotate-tokens" },
+  ];
+  await clover.getMerchant();
+  const props = await clover.getMerchantProperties();
   checks.push({ name: "clover: merchant", status: "pass", message: "token reaches /merchants/{mId}" });
   const cloverTz = typeof props.timezone === "string" ? props.timezone : null;
   if (!cloverTz) checks.push({ name: "clover: timezone", status: "fail", message: "properties.timezone missing" });
   else if (cloverTz !== tenant.timezone) checks.push({ name: "clover: timezone", status: "fail", message: `Clover says ${cloverTz} but the "${slug}" Business row says ${tenant.timezone}` });
   else checks.push({ name: "clover: timezone", status: "pass", message: `${cloverTz} matches the Business row` });
   return checks;
+}
+
+async function posTenantsCheck(): Promise<Check> {
+  const name = "clover: POS tenants";
+  const pos = (await listTenants(db)).filter((t) => t.incomeSource === "POS");
+  const ok = new Set((await db.connector.findMany({ where: { type: "CLOVER", status: "OK" }, select: { businessId: true } })).map((c) => c.businessId));
+  const missing = pos.filter((t) => !ok.has(t.id)).map((t) => t.slug);
+  if (missing.length) return { name, status: "fail", message: `no OK connector for: ${missing.join(", ")} (import or fix it: DEPLOY.md)` };
+  return { name, status: "pass", message: `${pos.length} with an OK connector` };
 }
 
 /** Applied vs on-disk migrations: pending or failed migrations are failures. */

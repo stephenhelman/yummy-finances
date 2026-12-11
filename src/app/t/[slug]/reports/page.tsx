@@ -5,7 +5,7 @@ import { tenantPath } from "@/lib/paths";
 import { requireTenant } from "@/lib/system/request-tenant";
 import { currentMonth } from "@/lib/dates";
 import { monthLabel } from "@/lib/format";
-import { cloverSource } from "@/lib/clover/credentials";
+import { hasPos } from "@/lib/clover/credentials";
 import { classificationIsReady } from "@/lib/review/gate";
 import { setSalesTaxInRevenueAction } from "./actions";
 
@@ -27,7 +27,7 @@ export default async function ReportsPage({ params, searchParams }: { params: Pr
     );
   }
   const cur = currentMonth(new Date(), business.timezone);
-  const pos = await cloverSource(scope.db, business);
+  const pos = await hasPos(scope.db, business);
   const year = cur.slice(0, 4);
   const months = Array.from({ length: Number(cur.slice(5)) }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`).reverse();
   const snaps = new Map((await scope.db.monthSnapshot.findMany({ where: { businessId: business.id, month: { in: months } }, select: { month: true, status: true } })).map((s) => [s.month, s.status]));

@@ -48,8 +48,8 @@ Vercel → Project → Settings → Environment Variables → **Production**.
 | `PLAID_REDIRECT_URI` | `https://<project>.vercel.app/plaid/oauth`: **exactly** `APP_URL` + `/plaid/oauth`, and registered in the Plaid Dashboard (step 1b). Required in production. |
 | `ALLOW_PLAID_PRODUCTION` | `true`. Without exactly `true`, every Plaid call is refused. This is the guard that protects the Trial plan's 10 non-recyclable Items. |
 | `CLOVER_API_BASE` | `https://api.clover.com` |
-| `CLOVER_MERCHANT_ID` | Merchant id |
-| `CLOVER_API_TOKEN` | Private API token |
+| `CLOVER_MERCHANT_ID` | Merchant id. Only the [one-off connector import](#clover-connector-milestone-3) reads it |
+| `CLOVER_API_TOKEN` | Private API token. Only the connector import reads it; remove both once step 12 is live |
 | `APPS_SCRIPT_URL` | The Apps Script web app URL (ends in `/exec`), from step 0b. **Required in production.** |
 | `APPS_SCRIPT_SECRET` | The same shared secret you set as a script property in step 0b (at least 16 characters). **Required in production.** |
 | `LOGIN_PASSCODE` | **Leave unset.** It is an emergency fallback only (see [Emergency access](#emergency-access)); unset means the passcode form and `/api/auth/passcode` are disabled (404). |
@@ -429,6 +429,10 @@ Each tenant's Clover credentials are stored encrypted in the database. Productio
 7. Only then **push step 12** (branch `milestone-3-step-12`), and run preflight again.
 8. Only after step 12 is live and preflight passes, remove `CLOVER_API_TOKEN` and `CLOVER_MERCHANT_ID` from Vercel.
 
-Until step 12 is live, the shop (only the shop) falls back to those two variables while it has no connector. Once the connector exists, changing the token in Vercel has no effect: run the import again.
+Step 12 removes the environment fallback: Clover is read only through each tenant's connector, and preflight **fails** if a tenant that takes POS sales has no connector with status OK.
+
+While the first part alone is live, the shop (only the shop) still falls back to those two variables while it has no connector.
+
+**Changing the Clover token later** (until step 18 adds a screen for it): set `CLOVER_MERCHANT_ID` and `CLOVER_API_TOKEN` again, redeploy, call the import (expect `updated: 1`, `verified: 1`), then remove them. The import refuses a different merchant id.
 
 On dev: `npm run clover:import-connector -- --target dev`.

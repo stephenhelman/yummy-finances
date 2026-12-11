@@ -18,7 +18,7 @@ async function main() {
   const tenant = systemScope(business.id).db;
   const clover = await loadClover(tenant, business);
   if (!clover) return console.log("No POS connected for this tenant. Nothing to sync.");
-  const report = await syncCloverMonth(tenant, { businessId: business.id, timezone: business.timezone, month, client: clover.client });
+  const report = await syncCloverMonth(tenant, { businessId: business.id, timezone: business.timezone, month, client: clover });
   console.log(`\nSync target ${report.month} (${report.timezone}), tenders: ${report.tenders}`);
   for (const m of report.months) {
     const p = m.payments, r = m.refunds;

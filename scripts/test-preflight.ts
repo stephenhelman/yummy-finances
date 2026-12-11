@@ -46,10 +46,11 @@ const by = (cs: ReturnType<typeof checkEnvVars>, name: string) => cs.find((c) =>
 {
   const ok = checkEnvVars(full(), "cli");
   assert.equal(by(ok, "env: required variables").status, "pass");
-  const miss = checkEnvVars(full({ CLOVER_API_TOKEN: undefined, DIRECT_URL: "", AUTH_SECRET: "  " }), "cli");
+  const miss = checkEnvVars(full({ PLAID_SECRET: undefined, DIRECT_URL: "", AUTH_SECRET: "  " }), "cli");
   const c = by(miss, "env: required variables");
   assert.equal(c.status, "fail");
-  assert.match(c.message, /CLOVER_API_TOKEN/);
+  assert.match(c.message, /PLAID_SECRET/);
+  assert.equal(by(checkEnvVars(full({ CLOVER_API_TOKEN: undefined, CLOVER_MERCHANT_ID: undefined }), "cli"), "env: required variables").status, "pass", "Clover lives in the connector");
   assert.match(c.message, /DIRECT_URL/);
   assert.match(c.message, /AUTH_SECRET/);
   // no value from the environment appears in any message
