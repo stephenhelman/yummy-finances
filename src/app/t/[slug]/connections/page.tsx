@@ -6,7 +6,7 @@ import { resolvePlaidEnv } from "@/lib/plaid-config";
 import { RECONNECT_STATUSES } from "@/lib/plaid-health";
 import { getLastSyncSummary } from "@/lib/sync-now";
 import { setAccountIncluded } from "./actions";
-import { CheckHealthButton, ConnectButton } from "./connect-button";
+import Link from "next/link";
 import { SyncNowButton } from "./sync-now-button";
 
 export const metadata: Metadata = { title: "Connections" };
@@ -25,7 +25,7 @@ const CONNECTOR = {
 } as const;
 
 export default async function ConnectionsPage({ params }: { params: Promise<{ slug: string }> }) {
-  const { business, scope } = await requireTenant((await params).slug, "VIEWER");
+  const { business, scope, member } = await requireTenant((await params).slug, "VIEWER");
   const toggleAccount = setAccountIncluded.bind(null, business.slug);
 
   let env: string;
@@ -62,15 +62,16 @@ export default async function ConnectionsPage({ params }: { params: Promise<{ sl
             Not used here, from another Plaid environment: {otherEnvItems.map((o) => `${o.institutionName ?? "a bank"} (${o.environment})`).join(", ")}.
           </p>
         ) : null}
-        {envError ? null : items.length ? (
+        {envError ? null : (
           <div className="stack">
-            <p className="small muted">Each bank is synced on its own, so one that needs attention never holds up the others.</p>
-            <ConnectButton slug={business.slug} label="Add another bank" />
-          </div>
-        ) : (
-          <div className="stack">
-            <p>Connect the business bank account so expenses can be pulled in automatically.</p>
-            <ConnectButton slug={business.slug} />
+            <p className="small muted">
+              {items.length
+                ? "Only the accounts assigned to this business are used here. Each bank is synced on its own, so one that needs attention never holds up the others."
+                : "No bank account is assigned to this business yet."}
+            </p>
+            <p className="small">
+              Bank logins belong to the person who signed in at the bank. They connect a bank, and choose which business each of its accounts goes to, on <Link href="/banks">My banks</Link>.
+            </p>
           </div>
         )}
       </section>
@@ -84,6 +85,8 @@ export default async function ConnectionsPage({ params }: { params: Promise<{ sl
           else throw e;
         }
         const needsReconnect = !problem && RECONNECT_STATUSES.includes(item.status);
+        const owner = item.ownerUser ? item.ownerUser.name ?? item.ownerUser.email : null;
+        const mine = !!member.userId && item.ownerUserId === member.userId;
         const status = STATUS[item.status];
         const name = item.institutionName ?? "Your bank";
         return (
@@ -103,11 +106,13 @@ export default async function ConnectionsPage({ params }: { params: Promise<{ sl
               ) : status ? (
                 <p>{status.help}</p>
               ) : null}
-              {problem ? null : needsReconnect ? (
-                <ConnectButton slug={business.slug} mode="reconnect" itemId={item.id} label={`Reconnect ${name}`} />
-              ) : (
-                <div><CheckHealthButton slug={business.slug} itemId={item.id} /></div>
-              )}
+              <p className="small muted">
+                {mine
+                  ? <>Your login: you can reconnect it on <Link href="/banks">My banks</Link>.</>
+                  : owner
+                    ? `Only ${owner} can reconnect this bank: it is their login.`
+                    : "Nobody is recorded as owning this login yet, so it can't be reconnected until an owner is set."}
+              </p>
 
               <h3>Accounts</h3>
               <p className="small muted">

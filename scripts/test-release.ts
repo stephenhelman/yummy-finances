@@ -183,7 +183,7 @@ async function main() {
     // the rules engine itself (src/lib/rules/), the sync (which only writes raw rows) and the category mapping (a step OF the rules
     // release: it writes classification, and runs before the "backfill complete" marker exists) are the known accessors
     // tenant-db.ts only names models (it limits queries other code makes); it reads nothing itself
-    const allowed = (rel: string) => rel.startsWith("src/lib/rules/") || rel === "src/lib/plaid/sync.ts" || rel === "src/lib/report/mapping-store.ts" || rel === "src/lib/system/tenant-db.ts";
+    const allowed = (rel: string) => rel.startsWith("src/lib/rules/") || rel === "src/lib/plaid/sync.ts" || rel === "src/lib/report/mapping-store.ts" || rel === "src/lib/system/tenant-db.ts" || rel === "src/lib/system/item-sync-store.ts" || rel === "src/lib/system/move-account.ts";
     const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => { const p = join(dir, f); return statSync(p).isDirectory() ? (f === "generated" || f === "node_modules" ? [] : walk(p)) : /\.(ts|tsx)$/.test(f) ? [p] : []; });
     const offenders = walk(join(process.cwd(), "src"))
       .map((p) => ({ rel: relative(process.cwd(), p), text: readFileSync(p, "utf8") }))

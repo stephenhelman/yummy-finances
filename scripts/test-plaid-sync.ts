@@ -37,10 +37,13 @@ class MemStore implements SyncStore {
   refreshCalls = 0;
   failOnApply: number | null = null; // fail the Nth apply() call (1-based)
   private applyCount = 0;
-  async accountIds() { return new Map([...this.known].map((a) => [a, `id_${a}`])); }
+  /** Every account is the tenant "t1"'s unless a test puts it elsewhere (null = unassigned). */
+  tenants = new Map<string, string | null>();
+  async accounts() { return new Map([...this.known].map((a) => [a, { id: `id_${a}`, businessId: this.tenants.has(a) ? this.tenants.get(a)! : "t1" }])); }
   async refreshAccounts() { this.refreshCalls++; this.known.add("acc_new"); }
   async loadExisting(ids: string[]) { return new Map(ids.filter((i) => this.rows.has(i)).map((i) => [i, structuredClone(this.rows.get(i)!)])); }
-  async lockedMonths(months: string[]) { return new Set(months.filter((m) => this.locked.has(m))); }
+  lockedBy = new Map<string, Set<string>>(); // per tenant; `locked` is the default for every tenant
+  async lockedMonths(businessId: string, months: string[]) { const l = this.lockedBy.get(businessId) ?? this.locked; return new Set(months.filter((m) => l.has(m))); }
   async apply(op: WriteOp) {
     if (this.failOnApply !== null && ++this.applyCount === this.failOnApply) throw new Error("db exploded");
     this.opLog.push(op.type);
@@ -54,7 +57,7 @@ class MemStore implements SyncStore {
       for (const r of op.rows) this.rows.set(r.plaidTransactionId, { ...this.rows.get(r.plaidTransactionId)!, removedAt: op.at, ...r.late });
     } else if (op.type === "supersede") {
       for (const id of op.ids) { const r = this.rows.get(id); if (r && !r.supersededAt) r.supersededAt = op.at; }
-    } else this.audits.push(...op.entries.map((e) => e.message));
+    } else this.audits.push(...op.entries.map((e) => `${e.businessId}:${e.message}`));
   }
   async commitCursor(c: string) { this.cursor = c; }
 }
@@ -66,8 +69,8 @@ const pager = (pages: Record<string, PlaidPage | (() => PlaidPage)>, calls: stri
   if (!p) throw new Error(`unexpected cursor "${cursor}"`);
   return typeof p === "function" ? p() : p;
 };
-const sync = (store: MemStore, fetchPage: FetchPage, extra: { chunkSize?: number; maxRestarts?: number } = {}) =>
-  runSync({ startCursor: store.cursor, fetchPage, store, now: NOW, openMonth: OPEN, ...extra });
+const sync = (store: MemStore, fetchPage: FetchPage, extra: { chunkSize?: number; maxRestarts?: number; afterCommit?: Parameters<typeof runSync>[0]["afterCommit"] } = {}) =>
+  runSync({ startCursor: store.cursor, fetchPage, store, now: NOW, openMonth: () => OPEN, ...extra });
 
 async function main() {
   // ---- mapping ----
@@ -280,6 +283,58 @@ async function main() {
     assert.equal(out.status, "synced");
     assert.equal(store.refreshCalls, 1);
     await assert.rejects(sync(new MemStore(), pager({ "": page({ added: [tx({ account_id: "ghost" })], next_cursor: "c1" }) })), /unknown account ghost/);
+  }
+
+  // ---- one login, several tenants: every row is judged by its own account's tenant ----
+  {
+    const store = new MemStore();
+    store.known = new Set(["accA", "accB", "accU"]);
+    store.tenants = new Map<string, string | null>([["accA", "A"], ["accB", "B"], ["accU", null]]);
+    // A has locked September, B has not, and nobody owns the unassigned account
+    store.lockedBy = new Map([["A", new Set(["2026-09"])], ["B", new Set<string>()]]);
+    const opened: string[] = [];
+    const passes: [string, string[]][] = [];
+    const out = await runSync({
+      startCursor: "", store, now: NOW,
+      openMonth: (b) => (opened.push(b), OPEN),
+      afterCommit: async (b, ids) => { passes.push([b, ids]); return { considered: 0, changed: ids.length, unchanged: 0, skippedManual: 0, skippedLocked: 0, needsReview: 0, window: null, legacyCleared: 0 }; },
+      fetchPage: pager({ "": page({ next_cursor: "c1", added: [
+        tx({ transaction_id: "a1", account_id: "accA", date: "2026-09-30" }), // in A's locked month: late
+        tx({ transaction_id: "b1", account_id: "accB", date: "2026-09-30" }), // the same day in B's open month: an ordinary row
+        tx({ transaction_id: "u1", account_id: "accU", date: "2026-09-30" }), // nobody's: stored as it is
+        tx({ transaction_id: "a2", account_id: "accA", date: "2026-10-02" }),
+      ] }) }),
+    });
+    assert.equal(out.status, "synced");
+    if (out.status !== "synced") return;
+    assert.deepEqual([store.rows.get("a1")!.isLate, store.rows.get("b1")!.isLate, store.rows.get("u1")!.isLate], [true, false, false]);
+    assert.equal(store.rows.get("u1")!.adjustmentMonth, null);
+    assert.equal(store.rows.size, 4, "the unassigned account's row is stored too");
+    assert.equal(store.cursor, "c1", "one cursor for the whole login");
+    // each tenant has its own numbers; the unassigned account is in none
+    assert.deepEqual(Object.keys(out.tenants).sort(), ["A", "B"]);
+    assert.deepEqual([out.tenants.A.created, out.tenants.A.late, out.tenants.B.created, out.tenants.B.late], [2, 1, 1, 0]);
+    assert.equal(out.counts.created, 4);
+    // categorizing runs once per tenant that changed, with only its own rows, and never for nobody
+    assert.deepEqual(passes.sort(([x], [y]) => x.localeCompare(y)), [["A", ["a1", "a2"]], ["B", ["b1"]]]);
+    assert.deepEqual(Object.keys(out.rules ?? {}).sort(), ["A", "B"]);
+    assert.deepEqual([...new Set(opened)].sort(), ["A", "B"], "open month asked only for tenants with rows");
+
+    // a row modified later stays with its account's tenant; a failing tenant doesn't stop the other's pass
+    const again = await runSync({
+      startCursor: "c1", store, now: NOW, openMonth: () => OPEN,
+      afterCommit: async (b) => { if (b === "A") throw new Error("A exploded"); return { considered: 0, changed: 1, unchanged: 0, skippedManual: 0, skippedLocked: 0, needsReview: 0, window: null, legacyCleared: 0 }; },
+      fetchPage: pager({ c1: page({ next_cursor: "c2", modified: [tx({ transaction_id: "a2", account_id: "accA", date: "2026-10-02", amount: 99 }), tx({ transaction_id: "b1", account_id: "accB", date: "2026-09-30", amount: 7 }), tx({ transaction_id: "u1", account_id: "accU", date: "2026-09-30", amount: 7 })] }) }),
+    });
+    assert.equal(again.status === "synced" && again.counts.updated, 3);
+    assert.deepEqual(again.status === "synced" && again.rulesError, { A: "A exploded" });
+    assert.deepEqual(again.status === "synced" && Object.keys(again.rules ?? {}), ["B"]);
+    // removing the unassigned row (and A's locked-month row) is judged the same way
+    await runSync({ startCursor: "c2", store, now: NOW, openMonth: () => OPEN, fetchPage: pager({ c2: page({ next_cursor: "c3", removed: [{ transaction_id: "u1" }, { transaction_id: "a1" }] }) }) });
+    assert.ok(store.rows.get("u1")!.removedAt && store.rows.get("a1")!.removedAt);
+    assert.equal(store.rows.get("u1")!.isLate, false);
+    assert.equal(store.rows.get("a1")!.isLate, true, "late rows removed in a locked month stay late");
+    assert.ok(store.audits.every((a) => a.startsWith("A:") || a.startsWith("B:")), "audit notes always name a tenant");
   }
 
   console.log("plaid sync ok");

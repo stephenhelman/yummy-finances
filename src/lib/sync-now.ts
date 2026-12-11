@@ -52,7 +52,7 @@ const RESULT_ACTION = "sync_result";
 export async function runAndRecordManualSync(scope: TenantScope, business: { id: string; timezone: string }, actor: string) {
   const result = await runManualSync(scope, business);
   const now = new Date();
-  const summary = summarizeSync(result, now, formatDateTime(now, business.timezone));
+  const summary = summarizeSync(result, now, formatDateTime(now, business.timezone), business.id);
   await scope.db.auditLog.create({
     data: { businessId: business.id, actor, action: RESULT_ACTION, entity: "sync", payload: summary as unknown as object },
   });

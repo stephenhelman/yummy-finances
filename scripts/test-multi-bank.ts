@@ -1,9 +1,6 @@
 // Multi-bank rules with no Plaid and no database: connect/duplicate/in-flight logic (plaid-connect),
-// per-bank sync isolation (sync-all), and the unique constraint itself on an in-memory Postgres.
+// and per-bank sync isolation (sync-all). The database side is test-banks.ts.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { PGlite } from "@electric-sql/pglite";
 import {
   PlaidConnectInProgressError,
   PlaidInstitutionAlreadyConnectedError,
@@ -17,30 +14,34 @@ import { syncBanks } from "../src/lib/plaid/sync-all";
 import type { ItemSyncResult } from "../src/lib/plaid/sync";
 
 // ---- fake Plaid + store -----------------------------------------------------------------------
-type Stored = { id: string; plaidItemId: string; institutionId: string; institutionName: string | null; accessToken: string };
-function fakeWorld(institutionOf: Record<string, string | null>) {
+type Account = { account_id: string; name: string; mask: string; type: string };
+type Stored = { id: string; plaidItemId: string; institutionId: string; institutionName: string | null; accessToken: string; accounts: Account[] };
+/** `logins`: what each public token turns out to be: a bank and the accounts the login sees. */
+function fakeWorld(logins: Record<string, { institution: string | null; accounts: Omit<Account, "account_id">[] }>) {
   const items: Stored[] = [];
   const removed: string[] = [];
   const names: Record<string, string> = { ins_1: "First Platypus Bank", ins_2: "Tartan Bank" };
   let n = 0;
+  const mine = (accessToken: string) => logins[accessToken.replace("access-", "")];
   const deps: ConnectDeps<Stored> = {
     async exchange(publicToken) {
       n++;
       return { accessToken: `access-${publicToken}`, plaidItemId: `item-${n}` };
     },
     async accounts(accessToken) {
-      return { institutionId: institutionOf[accessToken.replace("access-", "")] ?? null, accounts: [{ account_id: `a${n}`, name: "Checking", type: "depository" }] };
+      const l = mine(accessToken);
+      return { institutionId: l.institution, accounts: l.accounts.map((a, i) => ({ ...a, account_id: `${accessToken}-${i}` })) };
     },
     async institutionName(id) {
       return names[id] ?? null;
     },
-    async findByInstitution(id) {
-      return items.find((i) => i.institutionId === id) ?? null;
+    // what userBanks.findSameLogin does: this person's Item at the bank that already has one of these accounts
+    async findSameLogin(institutionId, accounts) {
+      const same = (a: { name: string; mask?: string | null; type: string }, b: Account) => a.name === b.name && (a.mask ?? "") === b.mask && a.type === b.type;
+      return items.find((i) => i.institutionId === institutionId && i.accounts.some((have) => accounts.some((a) => same(a, have)))) ?? null;
     },
     async create(a) {
-      // mirrors the DB unique constraint, for a race that gets past findByInstitution
-      if (items.some((i) => i.institutionId === a.institutionId)) throw new PlaidInstitutionAlreadyConnectedError(a.institutionName);
-      const row = { id: `row${items.length + 1}`, plaidItemId: a.plaidItemId, institutionId: a.institutionId, institutionName: a.institutionName, accessToken: a.accessToken };
+      const row = { id: `row${items.length + 1}`, plaidItemId: a.plaidItemId, institutionId: a.institutionId, institutionName: a.institutionName, accessToken: a.accessToken, accounts: a.accounts as Account[] };
       items.push(row);
       return row;
     },
@@ -51,48 +52,55 @@ function fakeWorld(institutionOf: Record<string, string | null>) {
   return { deps, items, removed };
 }
 
+const checking = (mask = "1111") => ({ name: "Checking", mask, type: "depository" });
+const card = (mask = "9999") => ({ name: "Card", mask, type: "credit" });
+
 const synced = (): ItemSyncResult => ({
   outcome: "synced",
   itemStatus: "OK",
   status: "synced",
   counts: { apiAdded: 2, apiModified: 0, apiRemoved: 0, created: 2, updated: 0, unchanged: 0, removed: 0, superseded: 0, late: 0, audited: 0 },
+  tenants: {},
   pages: 1,
   restarts: 0,
   nextCursor: "c",
 });
 
 async function main() {
-  // ---- two institutions connect -------------------------------------------------------------
+  // ---- two banks connect ---------------------------------------------------------------------
   {
-    const w = fakeWorld({ pt1: "ins_1", pt2: "ins_2" });
-    const a = await connectWith(w.deps, "pt1", "ins_1");
-    const b = await connectWith(w.deps, "pt2", "ins_2");
+    const w = fakeWorld({ pt1: { institution: "ins_1", accounts: [checking()] }, pt2: { institution: "ins_2", accounts: [checking()] } });
+    const a = await connectWith(w.deps, "pt1");
+    const b = await connectWith(w.deps, "pt2"); // the same account names at ANOTHER bank are not the same login
     assert.deepEqual(w.items.map((i) => i.institutionName), ["First Platypus Bank", "Tartan Bank"]);
     assert.notEqual(a.id, b.id);
     assert.deepEqual(w.removed, [], "nothing removed at Plaid");
   }
 
-  // ---- duplicate institution refused, and the just-created Item is removed at Plaid -----------
+  // ---- a second login at the same bank is allowed; the same login again is refused and removed at Plaid --------------
   {
-    const w = fakeWorld({ pt1: "ins_1", pt2: "ins_1", pt3: "ins_1" });
+    const w = fakeWorld({
+      pt1: { institution: "ins_1", accounts: [checking("1111"), card("2222")] },
+      second: { institution: "ins_1", accounts: [checking("3333")] }, // another login at the same bank: other accounts
+      again: { institution: "ins_1", accounts: [checking("1111"), card("2222")] }, // the first login, signed in to a second time
+      shared: { institution: "ins_1", accounts: [checking("4444"), card("2222")] }, // a different login that can also see one of the same accounts
+    });
     await connectWith(w.deps, "pt1");
-    await assert.rejects(connectWith(w.deps, "pt2"), (e) => e instanceof PlaidInstitutionAlreadyConnectedError && e.institutionName === "First Platypus Bank");
-    assert.deepEqual(w.removed, ["access-pt2"], "the new Item was removed at Plaid");
-    assert.equal(w.items.length, 1);
+    await connectWith(w.deps, "second");
+    assert.deepEqual(w.items.map((i) => i.institutionName), ["First Platypus Bank", "First Platypus Bank"], "two logins at one bank");
+    assert.deepEqual(w.removed, []);
 
-    // Link's own report of the bank refuses a known duplicate BEFORE the exchange creates an Item
-    await assert.rejects(connectWith(w.deps, "pt3", "ins_1"), PlaidInstitutionAlreadyConnectedError);
-    assert.deepEqual(w.removed, ["access-pt2"], "no exchange, so nothing to remove");
-
-    // a client-supplied hint can't block a different bank
-    const w2 = fakeWorld({ pt1: "ins_2" });
-    await connectWith(w2.deps, "pt1", "ins_1");
-    assert.equal(w2.items.length, 1);
+    await assert.rejects(connectWith(w.deps, "again"), (e) => e instanceof PlaidInstitutionAlreadyConnectedError && e.institutionName === "First Platypus Bank");
+    assert.deepEqual(w.removed, ["access-again"], "the new Item was removed at Plaid");
+    // sharing even one account would count its transactions twice
+    await assert.rejects(connectWith(w.deps, "shared"), PlaidInstitutionAlreadyConnectedError);
+    assert.deepEqual(w.removed, ["access-again", "access-shared"]);
+    assert.equal(w.items.length, 2);
   }
 
   // ---- an Item Plaid can't place in an institution is not kept ---------------------------------
   {
-    const w = fakeWorld({ pt1: null });
+    const w = fakeWorld({ pt1: { institution: null, accounts: [checking()] } });
     await assert.rejects(connectWith(w.deps, "pt1"), PlaidInstitutionUnknownError);
     assert.deepEqual(w.removed, ["access-pt1"]);
     assert.equal(w.items.length, 0);
@@ -100,7 +108,7 @@ async function main() {
 
   // ---- a failed removal still surfaces the original error --------------------------------------
   {
-    const w = fakeWorld({ pt1: "ins_1", pt2: "ins_1" });
+    const w = fakeWorld({ pt1: { institution: "ins_1", accounts: [checking()] }, pt2: { institution: "ins_1", accounts: [checking()] } });
     await connectWith(w.deps, "pt1");
     w.deps.remove = async () => {
       throw new Error("plaid down");
@@ -124,7 +132,7 @@ async function main() {
         held = false;
       },
     };
-    const w = fakeWorld({ pt1: "ins_1", pt2: "ins_2" });
+    const w = fakeWorld({ pt1: { institution: "ins_1", accounts: [checking()] }, pt2: { institution: "ins_2", accounts: [checking()] } });
     let unblock!: () => void;
     const gate = new Promise<void>((r) => (unblock = r));
     const slow: ConnectDeps<Stored> = { ...w.deps, exchange: async (t) => (await gate, w.deps.exchange(t)) };
@@ -164,23 +172,6 @@ async function main() {
     assert.deepEqual(out[2].result, { outcome: "failed", error: "Plaid transactions sync failed: ITEM_ERROR/INSTITUTION_DOWN" });
     assert.deepEqual(out.map((o) => o.institution), ["Chase", "Wells Fargo", "Credit Union"]);
     assert.deepEqual(await syncBanks([], async () => synced(), String), []);
-  }
-
-  // ---- the unique constraint, on the real migrations -------------------------------------------
-  {
-    const pg = new PGlite();
-    const dir = join(process.cwd(), "prisma/migrations");
-    for (const m of readdirSync(dir).filter((d) => /^\d+_/.test(d)).sort()) await pg.exec(readFileSync(join(dir, m, "migration.sql"), "utf8"));
-    await pg.exec(`INSERT INTO "Business"(id,name,timezone,"ownerEmail","updatedAt",type,slug,"incomeSource") VALUES ('b1','t','America/Denver','o@x.com',now(),'BUSINESS','shop','POS')`);
-    const ins = (id: string, env: string, inst: string | null) =>
-      pg.exec(`INSERT INTO "PlaidItem"(id,"businessId","plaidItemId",environment,"accessTokenEnc","institutionId","updatedAt") VALUES ('${id}','b1','p_${id}','${env}','enc',${inst ? `'${inst}'` : "NULL"},now())`);
-    await ins("x1", "sandbox", "ins_1");
-    await ins("x2", "sandbox", "ins_2"); // second bank, same business and environment
-    await assert.rejects(ins("x3", "sandbox", "ins_1"), /duplicate key|unique/i, "same institution twice");
-    await ins("x4", "production", "ins_1"); // same bank in the other environment is a different Item
-    await ins("x5", "sandbox", null); // pre-multi-bank rows have no institutionId yet and must still load
-    await ins("x6", "sandbox", null);
-    await pg.close();
   }
 
   console.log("multi bank ok");

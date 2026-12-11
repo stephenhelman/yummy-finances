@@ -1,16 +1,15 @@
 import { NextResponse } from "next/server";
-import { requireTenantApi } from "@/lib/system/request-tenant";
-import { PlaidConnectInProgressError, abandonLink, createLinkToken, lockHolder, plaidErrorSummary } from "@/lib/plaid";
+import { requireUserApi } from "@/lib/system/request-user";
+import { PlaidConnectInProgressError, abandonLink, createLinkToken, plaidErrorSummary } from "@/lib/plaid";
 import { isRedirectUriProblem } from "@/lib/plaid-link";
 import { isSameOrigin } from "@/lib/request";
 
-export async function POST(request: Request, { params }: { params: Promise<{ slug: string }> }) {
-  const access = await requireTenantApi((await params).slug, "ADMIN");
-  if (access instanceof Response) return access;
-  const { scope, member } = access;
+export async function POST(request: Request) {
+  const user = await requireUserApi();
+  if (user instanceof Response) return user;
   if (!isSameOrigin(request)) return NextResponse.json({ error: "bad_origin" }, { status: 403 });
   try {
-    return NextResponse.json({ link_token: await createLinkToken(scope, member.userId) });
+    return NextResponse.json({ link_token: await createLinkToken(user.who.userId) });
   } catch (e) {
     if (e instanceof PlaidConnectInProgressError) return NextResponse.json({ error: "connect_in_progress" }, { status: 409 });
     const summary = plaidErrorSummary(e);
@@ -21,11 +20,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 }
 
 /** Link was closed without connecting: free the in-flight slot. */
-export async function DELETE(request: Request, { params }: { params: Promise<{ slug: string }> }) {
-  const access = await requireTenantApi((await params).slug, "ADMIN");
-  if (access instanceof Response) return access;
-  const { business, member } = access;
+export async function DELETE(request: Request) {
+  const user = await requireUserApi();
+  if (user instanceof Response) return user;
   if (!isSameOrigin(request)) return NextResponse.json({ error: "bad_origin" }, { status: 403 });
-  await abandonLink(lockHolder(member.userId, business.id));
+  await abandonLink(user.who.userId);
   return NextResponse.json({ ok: true });
 }

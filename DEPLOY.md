@@ -209,13 +209,14 @@ Changing the passcode does not sign out an existing passcode session; to force e
 
 ## 7. Connect the bank (this uses a real, non-recyclable Plaid Item)
 
-On `/t/shop/connections` the page should say **Plaid environment: production**. Then:
+Banks are connected per person, on **My banks** (`/banks`), not per business. `/t/shop/connections` shows the shop's accounts and should say **Plaid environment: production**. Then:
 
-1. Click **Connect your bank** and complete Plaid Link with the owner's real credentials.
-2. Confirm the institution, accounts and status **Connected** appear.
-3. Depository and credit accounts are marked **synced** by default; loans and investments are not. Adjust with the buttons.
+1. Open `/banks`, click **Connect your bank** and complete Plaid Link with the owner's real credentials.
+2. Confirm the institution, accounts and status **Connected** appear. New accounts start **Unassigned**.
+3. Pick the business for each account (only businesses you own or administer are listed). Rows are stored either way; an unassigned account's rows belong to no business and appear in no report.
+4. Depository and credit accounts are marked **synced** by default; loans and investments are not. Adjust on the business's Connections page.
 
-Several banks can be connected (**Add another bank**), but only one Item per bank per environment: connecting a bank that is already connected is refused and the new Item is removed at Plaid. Each Item uses one of the Trial plan's 10 non-recyclable slots, so add banks deliberately. Only one connection can be in progress at a time. If connecting fails partway, the app removes the new Item at Plaid, so a slot is not silently lost.
+Several banks can be connected (**Add another bank**), and a second login at the same bank is allowed. Connecting the same login again (an Item whose accounts match one you already have, by name, last four digits and type) is refused and the new Item is removed at Plaid. Each Item uses one of the Trial plan's 10 non-recyclable slots, so add banks deliberately. Only one connection can be in progress at a time. If connecting fails partway, the app removes the new Item at Plaid, so a slot is not silently lost.
 
 > **OAuth banks.** If the owner's bank uses OAuth, Link sends him to the bank's own site to sign in, then back to `/plaid/oauth`, which re-opens Link, saves the connection and returns to Connections. This needs step 1b. Notes:
 > - Keep the same browser tab through the whole flow (the in-progress connection is kept in that tab's session storage). If he opens the return link in a different browser, the page says so and asks him to start again; nothing is saved or lost.
@@ -450,3 +451,14 @@ On dev: `npm run clover:import-connector -- --target dev`.
 5. Run both crons with `?dryRun=1` and check the recipient count and workbook name.
 
 `OWNER_EMAIL` and `CC_EMAIL` can be removed from Vercel after this is live.
+
+## My banks (milestone 5)
+
+Accounts, not bank logins, now belong to a business; a bank login belongs to a person.
+
+1. **Neon snapshot** of production.
+2. **Migrate before pushing**: `npm run db:deploy -- --target prod` applies `20261213000000_accounts_own_their_tenant` and `20261214000000_second_logins`. They change no rows. The new code needs the nullable tenant columns and the dropped constraints, so it fails against the old schema; the old code runs on the new one.
+3. **Push.** The Plaid routes moved from `/api/t/<slug>/plaid/...` to `/api/banks/...` and Connect moved to `/banks`; a page left open across the deploy will get a 404 on its next bank button until it is reloaded.
+4. **The shop's accounts stay assigned to the shop.** Check `/banks` as the person who connected them. A login with no recorded owner cannot be managed there (reconnect, health check, moving accounts): run the bootstrap (`bootstrap-tenants --force`) to record owners first.
+5. **Plaid OAuth:** the redirect URI is unchanged (`/plaid/oauth`); the page now returns to `/banks`.
+6. Moving an account is refused if any of its rows is in a month locked for the business it leaves or the one it joins. It asks for confirmation when hand-made categorizations would be lost; the rows arrive uncategorized and the target's rules apply.

@@ -69,8 +69,8 @@ async function main() {
     assert.ok(await fires(raw(from), at), `${at} importing ${from}`);
   }
   assert.ok(!(await fires(raw("@/lib/db"), "src/lib/system/new.ts")), "the system folder may");
-  for (const [name, mod] of [["systemScope", "scope"], ["tenantScope", "scope"], ["tenantDb", "tenant-db"], ["tenantBanks", "tenant-banks"], ["tenantSettings", "tenant-settings"], ["tenantMembers", "tenant-members"], ["shopJob", "jobs-context"]]) {
-    assert.ok(await fires(`import { ${name} } from "@/lib/system/${mod}";\nexport const x = ${name};\n`, "src/app/t/[slug]/page.tsx"), `a page building its own scope with ${name}`);
+  for (const [name, mod] of [["systemScope", "scope"], ["tenantScope", "scope"], ["tenantDb", "tenant-db"], ["tenantBanks", "tenant-banks"], ["userBanks", "user-banks"], ["tenantSettings", "tenant-settings"], ["tenantMembers", "tenant-members"], ["shopJob", "jobs-context"]]) {
+    assert.ok(await fires(`import { ${name} } from "@/lib/system/${mod}";\nexport const x = ${name};\n`, "src/app/banks/page.tsx"), `a page building its own scope with ${name}`);
   }
   assert.ok(!(await fires('import type { TenantDb } from "@/lib/system/tenant-db";\nexport type X = TenantDb;\n', "src/app/t/[slug]/page.tsx")), "types are fine");
   console.log("ok  guards: raw client only in src/lib/system, raw SQL only in listed helpers");

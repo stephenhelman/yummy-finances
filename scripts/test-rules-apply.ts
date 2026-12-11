@@ -319,7 +319,7 @@ async function main() {
     const rules = new MemStore(rows);
     let cursor = "";
     const syncStore: SyncStore = {
-      accountIds: async () => new Map(ACCOUNTS.map((a) => [`plaid_${a.id}`, a.id])),
+      accounts: async () => new Map(ACCOUNTS.map((a) => [`plaid_${a.id}`, { id: a.id, businessId: "t1" }])),
       refreshAccounts: async () => {},
       loadExisting: async (ids) => new Map(rows.filter((r) => ids.includes(r.plaidTransactionId)).map((r) => [r.plaidTransactionId, {
         plaidTransactionId: r.plaidTransactionId, accountPlaidId: `plaid_${r.account.id}`, pendingTransactionId: r.pendingTransactionId, pending: r.pending, date: r.date, authorizedDate: r.authorizedDate, amountCents: r.amountCents,
@@ -344,8 +344,8 @@ async function main() {
     const tx = (id: string, acct: string, raw: string, amount: number, date: string): PlaidTxnInput => ({ transaction_id: id, account_id: `plaid_${acct}`, pending: false, date, amount, original_description: raw, name: raw });
     const page = (o: Partial<PlaidPage>): PlaidPage => ({ added: [], modified: [], removed: [], next_cursor: "c", has_more: false, ...o });
     const run = (pages: Record<string, PlaidPage>, hook = true) => runSync({
-      startCursor: cursor, fetchPage: (async (c: string) => pages[c]) as FetchPage, store: syncStore, now: new Date("2026-06-30T12:00:00Z"), openMonth: "2026-06",
-      afterCommit: hook ? (ids) => applyRules(rules, { plaidTransactionIds: ids }) : undefined,
+      startCursor: cursor, fetchPage: (async (c: string) => pages[c]) as FetchPage, store: syncStore, now: new Date("2026-06-30T12:00:00Z"), openMonth: () => "2026-06",
+      afterCommit: hook ? (_t, ids) => applyRules(rules, { plaidTransactionIds: ids }) : undefined,
     });
 
     // sync 1: new rows come in unclassified and are categorized by the hook
@@ -358,7 +358,7 @@ async function main() {
     assert.equal(o1.status, "synced");
     if (o1.status !== "synced") return;
     assert.equal(o1.rulesError, undefined);
-    assert.equal(o1.rules?.changed, 4);
+    assert.equal(o1.rules?.t1.changed, 4);
     const g = (id: string) => rows.find((r) => r.plaidTransactionId === id)!;
     assert.deepEqual([g("t1").kind, nameById.get(g("t1").categoryId!), g("t2").kind, g("t4").kind, g("t4").reviewStatus], ["EXPENSE", "Supplies", "CLOVER_SETTLEMENT", null, "NEEDS_REVIEW"], "categorized right after the sync");
     assert.equal(g("t3").kind, "INTERNAL_TRANSFER", "even unpaired, the BoA transfer fallback rule applies");
@@ -367,12 +367,12 @@ async function main() {
 
     // sync 2: the other side of the transfer arrives two days later: BOTH sides are now paired (t3 was not in this sync's changed set)
     const o2 = await run({ c1: page({ next_cursor: "c2", added: [tx("t5", BOA9334.id, "Online Banking transfer from CHK 2879 Confirmation# XXXXX4", -4000, "2026-06-17")] }) });
-    assert.equal(o2.status === "synced" && o2.rules?.changed, 2, "the new row and its partner");
+    assert.equal(o2.status === "synced" && o2.rules?.t1.changed, 2, "the new row and its partner");
     assert.deepEqual([g("t3").categorySource, g("t5").categorySource, g("t3").pairId === g("t5").pairId && !!g("t3").pairId], ["PAIR", "PAIR", true], "re-paired within the 5-day window");
 
     // sync 3: nothing categorizable changed -> hook not called
     let called = 0;
-    const o3 = await runSync({ startCursor: cursor, fetchPage: (async () => page({ next_cursor: "c3" })) as FetchPage, store: syncStore, now: new Date(), openMonth: "2026-06", afterCommit: async () => { called++; return { considered: 0, changed: 0, unchanged: 0, skippedManual: 0, skippedLocked: 0, needsReview: 0, window: null, legacyCleared: 0 }; } });
+    const o3 = await runSync({ startCursor: cursor, fetchPage: (async () => page({ next_cursor: "c3" })) as FetchPage, store: syncStore, now: new Date(), openMonth: () => "2026-06", afterCommit: async () => { called++; return { considered: 0, changed: 0, unchanged: 0, skippedManual: 0, skippedLocked: 0, needsReview: 0, window: null, legacyCleared: 0 }; } });
     assert.equal(o3.status, "synced");
     assert.equal(called, 0, "no changes: no categorizing pass");
 
@@ -383,9 +383,9 @@ async function main() {
     assert.deepEqual([g("t3").categorySource, g("t3").pairId, g("t3").kind], ["RULE", null, "INTERNAL_TRANSFER"], "the removed row's partner is un-paired");
 
     // the hook cannot fail the sync: the error is reported, the cursor is already committed
-    const failing = await runSync({ startCursor: cursor, fetchPage: (async () => page({ next_cursor: "c5", added: [tx("t6", BOA2879.id, "CREAMLAND", 100, "2026-06-20")] })) as FetchPage, store: syncStore, now: new Date(), openMonth: "2026-06", afterCommit: async () => { throw new Error("categorizing exploded"); } });
+    const failing = await runSync({ startCursor: cursor, fetchPage: (async () => page({ next_cursor: "c5", added: [tx("t6", BOA2879.id, "CREAMLAND", 100, "2026-06-20")] })) as FetchPage, store: syncStore, now: new Date(), openMonth: () => "2026-06", afterCommit: async () => { throw new Error("categorizing exploded"); } });
     assert.equal(failing.status, "synced");
-    if (failing.status === "synced") assert.equal(failing.rulesError, "categorizing exploded");
+    if (failing.status === "synced") assert.deepEqual(failing.rulesError, { t1: "categorizing exploded" });
     assert.equal(cursor, "c5", "cursor advanced despite the hook failing");
     assert.equal(rows.some((r) => r.plaidTransactionId === "t6"), true, "the data is stored");
     // and the next sync's pass picks up what the failed one missed (idempotent, window-based)

@@ -13,12 +13,13 @@ const loader = Module as unknown as { _load: (request: string, ...rest: unknown[
 const load = loader._load;
 loader._load = (request, ...rest) => (request === "next/headers" ? { cookies: async () => jar } : load(request, ...rest));
 
-let bank = "ins_one"; // the bank the next connection is for
-let loginError: { error_code: string } | null = null;
+const bank = "ins_one"; // the bank the next connection is for
+let last = ""; // the Item the last exchange made: each login has its own Item and account ids
+const loginError: { error_code: string } | null = null;
 const answer = async (data: unknown) => ({ data }) as never;
 Object.assign(PlaidApi.prototype, {
-  itemPublicTokenExchange: () => answer({ access_token: `access-${bank}`, item_id: `item-${bank}` }),
-  accountsGet: () => answer({ item: { institution_id: bank }, accounts: [{ account_id: `acct-${bank}`, name: "Checking", mask: "1111", type: "depository", subtype: "checking" }] }),
+  itemPublicTokenExchange: (r: { public_token: string }) => answer({ access_token: `access-${(last = `${bank}-${r.public_token}`)}`, item_id: `item-${last}` }),
+  accountsGet: (r: { access_token: string }) => answer({ item: { institution_id: bank }, accounts: [{ account_id: `acct-${r.access_token}`, name: "Checking", mask: "1111", type: "depository", subtype: "checking" }] }),
   institutionsGetById: () => answer({ institution: { name: bank } }),
   itemGet: () => answer({ item: { institution_id: bank, error: loginError, consent_expiration_time: null } }),
   itemRemove: () => answer({}),
@@ -40,52 +41,43 @@ async function main() {
     const owner = await user("owner@example.test", "OWNER");
     const admin = await user("admin@example.test", "ADMIN");
 
-    const { POST: exchange } = await import("../src/app/api/t/[slug]/plaid/exchange/route");
-    const { POST: reconnect } = await import("../src/app/api/t/[slug]/plaid/reconnect/route");
+    const { POST: exchange } = await import("../src/app/api/banks/exchange/route");
+    const { POST: reconnect } = await import("../src/app/api/banks/reconnect/route");
     const post = async (route: typeof exchange, as: { email: string }, body: object) => {
       cookie = await createSessionToken(as.email);
-      return route(new Request("http://localhost/x", { method: "POST", headers: { origin: "http://localhost" }, body: JSON.stringify(body) }), { params: Promise.resolve({ slug: "shop" }) });
+      return route(new Request("http://localhost/x", { method: "POST", headers: { origin: "http://localhost" }, body: JSON.stringify(body) }));
     };
-    const ownerOf = async (id: string) => (await client.plaidItem.findUniqueOrThrow({ where: { id } })).ownerUserId;
-    const claims = () => client.auditLog.count({ where: { action: "plaidItem.owner" } });
+    const item = (plaidItemId: string) => client.plaidItem.findUniqueOrThrow({ where: { plaidItemId } });
+    const accountsOf = (id: string) => client.bankAccount.findMany({ where: { plaidItemId: id } });
 
-    // a new bank belongs to whoever connected it
+    // a new bank belongs to whoever connected it, and its accounts start unassigned
     assert.equal((await post(exchange, owner, { public_token: "public-1" })).status, 200);
-    const item = await client.plaidItem.findUniqueOrThrow({ where: { plaidItemId: "item-ins_one" } });
-    assert.equal(item.ownerUserId, owner.id);
+    const one = await item("item-ins_one-public-1");
+    assert.equal(one.ownerUserId, owner.id);
+    assert.deepEqual((await accountsOf(one.id)).map((a) => a.businessId), [null]);
 
-    // connecting the same bank again is refused and changes nothing
-    assert.equal((await post(exchange, admin, { public_token: "public-2" })).status, 409);
-    assert.equal(await ownerOf(item.id), owner.id);
+    // the same person connecting the same login again is refused and changes nothing; the new Item is removed at Plaid
+    assert.equal((await post(exchange, owner, { public_token: "public-2" })).status, 409);
+    assert.equal(await client.plaidItem.count({ where: { ownerUserId: owner.id } }), 1);
 
-    // reconnecting never replaces an owner
-    assert.equal((await post(reconnect, admin, { item_id: item.id })).status, 200);
-    assert.equal(await ownerOf(item.id), owner.id);
-    assert.equal(await claims(), 0);
+    // somebody else's login at the same bank is their own: allowed
+    assert.equal((await post(exchange, admin, { public_token: "public-3" })).status, 200);
+    assert.equal(await client.plaidItem.count({ where: { ownerUserId: admin.id } }), 1);
 
-    // with none recorded, a reconnect that didn't work claims nothing; one that did records who did it
-    await client.plaidItem.update({ where: { id: item.id }, data: { ownerUserId: null } });
-    loginError = { error_code: "ITEM_LOGIN_REQUIRED" };
-    assert.equal((await post(reconnect, admin, { item_id: item.id })).status, 200);
-    assert.equal(await ownerOf(item.id), null);
-    loginError = null;
-    assert.equal((await post(reconnect, admin, { item_id: item.id })).status, 200);
-    assert.equal(await ownerOf(item.id), admin.id);
-    assert.equal(await claims(), 1);
+    // reconnecting is for the owner alone; nobody else's reconnect replaces or claims anything
+    assert.equal((await post(reconnect, owner, { item_id: one.id })).status, 200);
+    assert.notEqual((await post(reconnect, admin, { item_id: one.id })).status, 200);
+    assert.equal((await client.plaidItem.findUniqueOrThrow({ where: { id: one.id } })).ownerUserId, owner.id);
+    assert.equal(await client.auditLog.count({ where: { action: "plaidItem.owner" } }), 0);
 
-    // the shop's URL with another tenant's bank: refused, and that bank is untouched
-    const theirs = await client.plaidItem.findFirstOrThrow({ where: { businessId: other.id } });
+    // a login that is not the shop's or the person's: refused, and untouched
+    const theirs = await client.plaidItem.findFirstOrThrow({ where: { accounts: { some: { businessId: other.id } } } });
     assert.notEqual((await post(reconnect, admin, { item_id: theirs.id })).status, 200);
     assert.deepEqual(await client.plaidItem.findUniqueOrThrow({ where: { id: theirs.id } }), theirs);
-
-    // a second bank, connected by the other person
-    bank = "ins_two";
-    assert.equal((await post(exchange, admin, { public_token: "public-3" })).status, 200);
-    assert.equal((await client.plaidItem.findUniqueOrThrow({ where: { plaidItemId: "item-ins_two" } })).ownerUserId, admin.id);
   } finally {
     await h.close();
   }
-  console.log("ok  bank owner: set on connect and reconnect when empty, never replaced, never across tenants");
+  console.log("ok  bank owner: set on connect, second logins allowed, same login refused, reconnect by the owner alone");
 }
 
 main().catch((e) => {

@@ -6,7 +6,7 @@ import "dotenv/config";
 import { unlockItemToken } from "../src/lib/plaid-item";
 import { db } from "../src/lib/db";
 import { getPlaid, plaidErrorSummary } from "../src/lib/plaid";
-import { systemScope } from "../src/lib/system/scope";
+import { sandboxItemsOf } from "../src/lib/system/remove-item";
 import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
@@ -15,13 +15,13 @@ async function main() {
   if (env !== "sandbox") throw new Error("plaid:sandbox-reset only runs against the sandbox");
   const business = await scriptTenant(db);
   const only = process.argv.find((a) => a.startsWith("--item="))?.slice(7);
-  const items = (await systemScope(business.id).banks.list("sandbox")).filter((i) => !only || i.id === only);
+  const items = (await sandboxItemsOf(business.id)).filter((i) => !only || i.id === only);
   if (!items.length) throw new Error("No sandbox Item is connected");
   for (const item of items) {
     await client.sandboxItemResetLogin({ access_token: unlockItemToken(item, env) });
     console.log(`Sandbox Item ${item.id} (${item.institutionName ?? "bank"}) is now in ITEM_LOGIN_REQUIRED at Plaid.`);
   }
-  console.log('Open /t/shop/connections and click "Check connection" to see the status flip, then use "Reconnect bank".');
+  console.log('Open /banks and click "Check connection" to see the status flip, then use "Reconnect".');
 }
 
 main()

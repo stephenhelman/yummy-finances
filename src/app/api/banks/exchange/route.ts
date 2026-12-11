@@ -1,21 +1,18 @@
 import { NextResponse } from "next/server";
-import { requireTenantApi } from "@/lib/system/request-tenant";
+import { requireUserApi } from "@/lib/system/request-user";
 import { PlaidConnectInProgressError, PlaidInstitutionAlreadyConnectedError, connectItem, plaidErrorSummary } from "@/lib/plaid";
 import { isSameOrigin } from "@/lib/request";
 
-export async function POST(request: Request, { params }: { params: Promise<{ slug: string }> }) {
-  const access = await requireTenantApi((await params).slug, "ADMIN");
-  if (access instanceof Response) return access;
-  const { scope, member } = access;
+export async function POST(request: Request) {
+  const user = await requireUserApi();
+  if (user instanceof Response) return user;
   if (!isSameOrigin(request)) return NextResponse.json({ error: "bad_origin" }, { status: 403 });
-  const body = (await request.json().catch(() => null)) as { public_token?: unknown; institution_id?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { public_token?: unknown } | null;
   if (typeof body?.public_token !== "string" || !body.public_token) {
     return NextResponse.json({ error: "missing_public_token" }, { status: 400 });
   }
   try {
-    const item = await connectItem(scope, { ownerUserId: member.userId, publicToken: body.public_token,
-      hintInstitutionId: typeof body.institution_id === "string" ? body.institution_id : null,
-    });
+    const item = await connectItem(user.banks, { publicToken: body.public_token });
     return NextResponse.json({ ok: true, institution: item.institutionName });
   } catch (e) {
     if (e instanceof PlaidInstitutionAlreadyConnectedError) return NextResponse.json({ error: "institution_already_connected", institution: e.institutionName }, { status: 409 });

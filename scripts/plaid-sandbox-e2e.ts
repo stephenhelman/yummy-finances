@@ -10,7 +10,9 @@ import { db } from "../src/lib/db";
 import { PLAID_DAYS_REQUESTED } from "../src/lib/plaid-config";
 import { PlaidConnectInProgressError, PlaidInstitutionAlreadyConnectedError, connectItem, createLinkToken, getPlaid, plaidErrorSummary } from "../src/lib/plaid";
 import { removeSandbox } from "./plaid-sandbox-remove";
-import { systemScope } from "../src/lib/system/scope";
+import { userBanks } from "../src/lib/system/user-banks";
+import { moveAccount } from "../src/lib/system/move-account";
+import { ownerOf } from "./lib/sandbox-bank";
 import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
@@ -21,10 +23,11 @@ async function main() {
 
   const business = await scriptTenant(db);
   await removeSandbox(business.id); // start clean
-  const scope = systemScope(business.id);
+  const person = await ownerOf(db, business.id); // bank logins belong to people
+  const banks = userBanks(person.id);
 
   // 1. link token (server route logic)
-  const linkToken = await createLinkToken(scope);
+  const linkToken = await createLinkToken(person.id);
   assert.ok(linkToken.startsWith("link-sandbox-"), "got a sandbox link token");
   const meta = await client.linkTokenGet({ link_token: linkToken });
   const cfg = meta.data.metadata as { products?: string[]; transactions?: { days_requested?: number } } | undefined;
@@ -39,8 +42,9 @@ async function main() {
   });
 
   // 3. exchange + store (the real code path)
-  const item = await connectItem(scope, { publicToken: pt.data.public_token });
+  const item = await connectItem(banks, { publicToken: pt.data.public_token });
   console.log(`connected: ${item.institutionName} status=${item.status} env=${item.environment}`);
+  assert.equal(item.ownerUserId, person.id);
 
   // 4. verify what was stored
   const row = await db.plaidItem.findUniqueOrThrow({ where: { id: item.id }, include: { accounts: true } });
@@ -52,26 +56,31 @@ async function main() {
   assert.equal(live.data.accounts.length, row.accounts.length);
   assert.ok(row.accounts.length > 0);
   assert.equal(row.cursor, null);
-  console.log(`accounts stored: ${row.accounts.length}`);
+  assert.ok(row.accounts.every((a) => a.businessId === null), "new accounts start unassigned");
+  console.log(`accounts stored: ${row.accounts.length}, all unassigned`);
   for (const a of row.accounts) console.log(`  ${a.name} ••••${a.mask} (${a.type}/${a.subtype})`);
 
   // 5. the same institution again is refused (and its new Item removed at Plaid); a second link is
   //    refused while one is in flight; a different institution connects as a second bank
   assert.equal(row.institutionId, "ins_109508");
   const pt2 = await client.sandboxPublicTokenCreate({ institution_id: "ins_109508", initial_products: [Products.Transactions] });
-  await assert.rejects(connectItem(scope, { publicToken: pt2.data.public_token }), PlaidInstitutionAlreadyConnectedError);
-  console.log("same institution refused");
-  await createLinkToken(scope);
-  await assert.rejects(createLinkToken(scope), PlaidConnectInProgressError);
+  await assert.rejects(connectItem(banks, { publicToken: pt2.data.public_token }), PlaidInstitutionAlreadyConnectedError);
+  console.log("the same login again refused");
+  await createLinkToken(person.id);
+  await assert.rejects(createLinkToken(person.id), PlaidConnectInProgressError);
   console.log("second link token refused while one is in flight");
   const pt3 = await client.sandboxPublicTokenCreate({
     institution_id: "ins_109511", // Tartan Bank
     initial_products: [Products.Transactions],
     options: { override_username: "user_good", override_password: "pass_good", transactions: { days_requested: PLAID_DAYS_REQUESTED } },
   });
-  const second = await connectItem(scope, { publicToken: pt3.data.public_token });
+  const second = await connectItem(banks, { publicToken: pt3.data.public_token });
   assert.notEqual(second.id, item.id);
-  assert.equal(await db.plaidItem.count({ where: { businessId: business.id, environment: "sandbox" } }), 2);
+  assert.equal(await db.plaidItem.count({ where: { ownerUserId: person.id, environment: "sandbox" } }), 2);
+  // assigning an account to the business, as /banks does
+  const one = row.accounts[0];
+  assert.ok((await moveAccount({ userId: person.id, actor: "e2e", accountId: one.id, toBusinessId: business.id, expectManual: 0 })).ok);
+  assert.equal((await db.bankAccount.findUniqueOrThrow({ where: { id: one.id } })).businessId, business.id);
   console.log(`second bank connected: ${second.institutionName}`);
 
   if (keep) console.log("\n--keep: sandbox Item left in dev DB (remove with: npm run plaid:sandbox-remove)");

@@ -13,8 +13,8 @@ import { db } from "@/lib/db";
 /** Every tenant model, with its relation fields (writing through those is refused). A test keeps both equal to the schema. */
 export const SCOPED_MODELS: Readonly<Record<string, readonly string[]>> = {
   AuditLog: ["business"],
-  BankAccount: ["business", "plaidItem", "transactions"],
-  BankTransaction: ["business", "account", "category", "rule", "settlement"],
+  BankAccount: ["business", "plaidItem", "transactions", "tenantTransactions"],
+  BankTransaction: ["business", "account", "tenantAccount", "category", "rule", "settlement"],
   Category: ["business", "group", "rules", "transactions"],
   CategoryGroup: ["business", "categories"],
   CloverOrder: ["business"],

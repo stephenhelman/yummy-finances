@@ -6,7 +6,7 @@ import nextTs from "eslint-config-next/typescript";
 // The raw client sees every tenant, so only src/lib/system/ may import it. Everything else is handed a client.
 const rawClient = { regex: "(^|/)lib/db$|^\\.{1,2}/db$", message: "The raw client sees every tenant. Use the request's scope (requireTenant), or add the query to src/lib/system/." };
 // A page, action or tenant API route gets its scope from the URL and the membership: it may not build one of its own.
-const ownScope = { regex: "(^|/)system/(scope|tenant-db|tenant-banks|tenant-settings|tenant-members|jobs-context)$", importNames: ["tenantScope", "systemScope", "tenantDb", "tenantBanks", "tenantSettings", "tenantMembers", "shopJob"], message: "Take the scope from requireTenant / requireTenantApi: it is built from the URL and the person's role." };
+const ownScope = { regex: "(^|/)system/(scope|tenant-db|tenant-banks|user-banks|tenant-settings|tenant-members|jobs-context)$", importNames: ["tenantScope", "systemScope", "tenantDb", "tenantBanks", "userBanks", "tenantSettings", "tenantMembers", "shopJob"], message: "Take the scope from requireTenant / requireTenantApi: it is built from the URL and the person's role." };
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -17,7 +17,7 @@ const eslintConfig = defineConfig([
     rules: { "no-restricted-imports": ["error", { patterns: [rawClient] }] },
   },
   {
-    files: ["src/app/t/**/*.{ts,tsx}", "src/app/api/t/**/*.{ts,tsx}", "src/components/**/*.{ts,tsx}"],
+    files: ["src/app/t/**/*.{ts,tsx}", "src/app/api/t/**/*.{ts,tsx}", "src/app/banks/**/*.{ts,tsx}", "src/app/api/banks/**/*.{ts,tsx}", "src/components/**/*.{ts,tsx}"],
     rules: { "no-restricted-imports": ["error", { patterns: [rawClient, ownScope] }] },
   },
   // Override default ignores of eslint-config-next.

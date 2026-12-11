@@ -240,9 +240,10 @@ model Connector {
 
 model PlaidItem {
   id              String          @id @default(cuid())
-  businessId      String
-  business        Business        @relation(fields: [businessId], references: [id])
-  // whose bank login this is. Null until the bootstrap creates users; replaces businessId in a later step
+  // legacy: banks connected before accounts had their own tenant. Not read; dropped in step 19
+  businessId      String?
+  business        Business?       @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  // whose bank login this is: only this person sees and edits it (/banks)
   ownerUserId     String?
   ownerUser       User?           @relation(fields: [ownerUserId], references: [id], onDelete: Restrict)
   plaidItemId     String          @unique
@@ -261,21 +262,18 @@ model PlaidItem {
 
   accounts BankAccount[]
 
-  // One Item per institution per business per environment (several banks are allowed).
-  // Trial-plan Items are non-recyclable, so a double submit or race must not be able to
-  // create a second Item for a bank that is already connected. Postgres treats NULLs as
-  // distinct, so legacy rows without an institutionId never collide (they are backfilled).
-  @@unique([businessId, id]) // target of the tenant-matching foreign keys
-  @@unique([businessId, environment, institutionId])
+  // A second login at the same bank is allowed. Trial-plan Items are non-recyclable, so the same login twice is refused
+  // when it is connected (its accounts match, src/lib/plaid-connect.ts), one connection at a time per person (AppLock).
   @@index([ownerUserId])
 }
 
 model BankAccount {
   id                String    @id @default(cuid())
-  businessId        String
-  business          Business  @relation(fields: [businessId], references: [id])
+  // whose books this account is in; null = unassigned (nobody's). Chosen on /banks, per account
+  businessId        String?
+  business          Business? @relation(fields: [businessId], references: [id], onDelete: Restrict)
   plaidItemId       String
-  plaidItem         PlaidItem @relation(fields: [businessId, plaidItemId], references: [businessId, id], onDelete: Restrict, onUpdate: NoAction)
+  plaidItem         PlaidItem @relation(fields: [plaidItemId], references: [id], onDelete: Restrict)
   plaidAccountId    String    @unique
   name              String
   mask              String?
@@ -289,7 +287,8 @@ model BankAccount {
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
-  transactions BankTransaction[]
+  transactions       BankTransaction[]
+  tenantTransactions BankTransaction[] @relation("tenantAccount")
 
   @@unique([businessId, id]) // target of the tenant-matching foreign keys
   @@index([businessId])
@@ -379,10 +378,12 @@ model Rule {
 
 model BankTransaction {
   id                   String           @id @default(cuid())
-  businessId           String
-  business             Business         @relation(fields: [businessId], references: [id])
+  // always the account's tenant (database trigger); null = unassigned, with no classification at all (database check)
+  businessId           String?
+  business             Business?        @relation(fields: [businessId], references: [id], onDelete: Restrict)
   accountId            String
-  account              BankAccount      @relation(fields: [businessId, accountId], references: [businessId, id], onDelete: Restrict, onUpdate: Cascade)
+  account              BankAccount      @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  tenantAccount        BankAccount?     @relation("tenantAccount", fields: [businessId, accountId], references: [businessId, id], onDelete: Restrict, onUpdate: Cascade)
   plaidTransactionId   String           @unique
   pendingTransactionId String? // on a posted row: the pending row it replaces
   pending              Boolean          @default(false)

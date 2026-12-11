@@ -17,7 +17,7 @@ async function main() {
   const state = async () => ({
     users: await client.user.findMany({ orderBy: { email: "asc" }, select: { email: true, isPlatformAdmin: true } }),
     memberships: (await client.membership.findMany({ include: { user: true, business: true } })).map((m) => `${m.business.slug} ${m.user.email} ${m.role}`).sort(),
-    items: (await client.plaidItem.findMany({ include: { ownerUser: true, business: true } })).map((i) => `${i.business.slug} ${i.ownerUser?.email ?? "-"}`).sort(),
+    items: (await client.plaidItem.findMany({ include: { ownerUser: true, business: true } })).map((i) => `${i.business!.slug} ${i.ownerUser?.email ?? "-"}`).sort(),
     audits: await client.auditLog.count({ where: { actor: "boot-test" } }),
   });
   try {

@@ -162,11 +162,11 @@ async function main() {
     assert.equal(await client.appLock.count({ where: { key: `plaid-item:${foreign}`, finishedAt: null } }), 0);
 
     Object.assign(PlaidApi.prototype, { linkTokenCreate: () => answer({ link_token: "lt" }) });
-    assert.equal(await createLinkToken(systemScope(shop.id), "person-1"), "lt");
-    await assert.rejects(createLinkToken(systemScope(other.id), "person-1"), PlaidConnectInProgressError, "the same person, whichever business");
-    assert.equal(await createLinkToken(systemScope(shop.id), "person-2"), "lt", "someone else isn't held up");
+    assert.equal(await createLinkToken("person-1"), "lt");
+    await assert.rejects(createLinkToken("person-1"), PlaidConnectInProgressError, "the same person is held up");
+    assert.equal(await createLinkToken("person-2"), "lt", "someone else isn't held up");
     await abandonLink("person-1");
-    assert.equal(await createLinkToken(systemScope(other.id), "person-1"), "lt");
+    assert.equal(await createLinkToken("person-1"), "lt");
 
     // ---- the Clover connector: only a refusal is an ERROR
     await client.connector.create({ data: { businessId: shop.id, type: "CLOVER", externalId: "M", credentialsEnc: encrypt("t"), status: "OK" } });

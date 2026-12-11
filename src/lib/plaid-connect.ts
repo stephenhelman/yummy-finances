@@ -1,7 +1,7 @@
 // Connecting a bank (public_token -> stored Item), with every side effect behind ConnectDeps so the
 // rules can be tested without Plaid or a database. plaid.ts wires in the real thing.
 
-/** This institution already has an Item for the business and environment. */
+/** This person already has this login: one of its accounts is on an Item they have connected. */
 export class PlaidInstitutionAlreadyConnectedError extends Error {
   constructor(readonly institutionName: string | null = null) {
     super("This bank is already connected");
@@ -9,7 +9,7 @@ export class PlaidInstitutionAlreadyConnectedError extends Error {
   }
 }
 
-/** Another link or exchange is already in flight for this business. */
+/** Another link or exchange is already in flight for this person. */
 export class PlaidConnectInProgressError extends Error {
   constructor() {
     super("A bank connection is already in progress");
@@ -31,30 +31,23 @@ export interface ConnectDeps<TItem> {
   exchange(publicToken: string): Promise<{ accessToken: string; plaidItemId: string }>;
   accounts(accessToken: string): Promise<{ institutionId: string | null; accounts: PlaidAccountInput[] }>;
   institutionName(institutionId: string): Promise<string | null>;
-  /** The existing Item for this institution (this business and environment), if any. */
-  findByInstitution(institutionId: string): Promise<{ id: string; institutionName: string | null } | null>;
-  /** Must throw PlaidInstitutionAlreadyConnectedError if the unique constraint trips (a lost race). */
+  /** This person's existing Item that has one of these accounts (name, mask and type), if any: the same login again. */
+  findSameLogin(institutionId: string, accounts: PlaidAccountInput[]): Promise<{ id: string; institutionName: string | null } | null>;
   create(args: { plaidItemId: string; accessToken: string; institutionId: string; institutionName: string | null; accounts: PlaidAccountInput[] }): Promise<TItem>;
   remove(accessToken: string, plaidItemId: string): Promise<void>;
 }
 
 /**
- * Exchanges a Link public_token and stores the Item. `hintInstitutionId` is what Link reported
- * on success (client-supplied, so advisory): it only lets us refuse a known duplicate before the
- * exchange creates a non-recyclable Item. The authoritative check uses the institution Plaid
- * reports for the Item itself. If we can't keep the Item for any reason it is removed at Plaid.
+ * Exchanges a Link public_token and stores the Item. A second login at a bank this person already has is fine; the SAME login
+ * again is not (its accounts match one already stored: counting it twice would double every transaction), so it is removed at
+ * Plaid again. If we can't keep the Item for any other reason it is removed too.
  */
-export async function connectWith<TItem>(deps: ConnectDeps<TItem>, publicToken: string, hintInstitutionId?: string | null): Promise<TItem> {
-  if (hintInstitutionId) {
-    const known = await deps.findByInstitution(hintInstitutionId);
-    if (known) throw new PlaidInstitutionAlreadyConnectedError(known.institutionName);
-  }
-
+export async function connectWith<TItem>(deps: ConnectDeps<TItem>, publicToken: string): Promise<TItem> {
   const { accessToken, plaidItemId } = await deps.exchange(publicToken);
   try {
     const { institutionId, accounts } = await deps.accounts(accessToken);
     if (!institutionId) throw new PlaidInstitutionUnknownError();
-    const existing = await deps.findByInstitution(institutionId);
+    const existing = await deps.findSameLogin(institutionId, accounts);
     if (existing) throw new PlaidInstitutionAlreadyConnectedError(existing.institutionName);
 
     let institutionName: string | null = null;

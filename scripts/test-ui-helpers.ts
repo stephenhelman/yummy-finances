@@ -29,9 +29,10 @@ const clover = (months: ReturnType<typeof month>[]) => ({ ok: true as const, rep
 type BankResult = Extract<ManualSyncResult["plaid"], { ok: true }>["banks"][number]["result"];
 const bank = (result: BankResult, institution: string | null = "First Platypus Bank", itemId = "i1") => ({ itemId, institution, result });
 const banks = (...b: ReturnType<typeof bank>[]) => ({ ok: true as const, banks: b });
-const syncedResult = (c: Partial<typeof counts>): BankResult => ({ outcome: "synced", itemStatus: "OK", status: "synced", counts: { ...counts, ...c }, pages: 1, restarts: 0, nextCursor: "x" });
+const TENANT = "t1";
+const syncedResult = (c: Partial<typeof counts>): BankResult => ({ outcome: "synced", itemStatus: "OK", status: "synced", counts: { ...counts, ...c }, tenants: { [TENANT]: { ...counts, ...c } }, pages: 1, restarts: 0, nextCursor: "x" });
 const synced = (c: Partial<typeof counts>) => banks(bank(syncedResult(c)));
-const sum = (r: ManualSyncResult) => summarizeSync(r, at, "Oct 24, 10:36 AM");
+const sum = (r: ManualSyncResult) => summarizeSync(r, at, "Oct 24, 10:36 AM", TENANT);
 
 {
   const quiet = sum({ plaid: synced({}), clover: clover([month("2026-08"), month("2026-09"), month("2026-10")]) });

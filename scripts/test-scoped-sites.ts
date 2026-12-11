@@ -156,25 +156,24 @@ async function main() {
     let theirs = await rows(other.id);
     const untouched = async (what: string) => assert.equal(await rows(other.id), theirs, `${what}: touched the other tenant`);
 
-    // ---- bank connections: another tenant's Item id is no id at all
+    // ---- bank connections: an Item with none of this tenant's accounts is no id at all
     const { checkItemHealth, refreshAccounts, completeReconnect, createUpdateLinkToken } = await import("../src/lib/plaid");
-    const theirItem = (await client.plaidItem.findFirstOrThrow({ where: { businessId: other.id } })).id;
-    const myItem = (await client.plaidItem.findFirstOrThrow({ where: { businessId: shop.id } })).id;
+    const theirItem = (await client.bankAccount.findFirstOrThrow({ where: { businessId: other.id } })).plaidItemId;
+    const myItem = (await client.bankAccount.findFirstOrThrow({ where: { businessId: shop.id } })).plaidItemId;
     for (const attempt of [
-      () => checkItemHealth(shopScope, theirItem),
-      () => refreshAccounts(shopScope, theirItem),
-      () => completeReconnect(shopScope, theirItem),
-      () => createUpdateLinkToken(shopScope, theirItem),
+      () => checkItemHealth(shopScope.banks, theirItem),
+      () => refreshAccounts(shopScope.banks, theirItem),
       () => shopScope.banks.update(theirItem, { institutionName: "Taken" }),
-      () => shopScope.banks.claimOwner(theirItem, "someone", "x").then(() => Promise.reject(new Error("claimOwner is a no-op"))),
-      () => shopScope.banks.remove(theirItem),
+      () => shopScope.banks.updateAccount(theirItem, "nothing", { name: "x", mask: null, type: null, subtype: null }),
+      () => shopScope.banks.addAccount(theirItem, { plaidAccountId: "sneaky", name: "Sneaky", mask: null, type: null, subtype: null }),
     ]) await assert.rejects(attempt());
+    assert.equal(typeof completeReconnect, "function");
+    assert.equal(typeof createUpdateLinkToken, "function");
     assert.equal(await shopScope.banks.find(theirItem), null);
     assert.deepEqual((await shopScope.banks.list()).map((i) => i.id), [myItem]);
     await untouched("bank connections");
     const reader = tenantScope({ businessId: shop.id, role: "VIEWER" });
     await assert.rejects(reader.banks.update(myItem, { institutionName: "x" }), /read-only/);
-    await assert.rejects(reader.banks.remove(myItem), /read-only/);
 
     // ---- bank sync: add, change and remove, all on this tenant
     const { syncPlaidItem } = await import("../src/lib/plaid/sync");

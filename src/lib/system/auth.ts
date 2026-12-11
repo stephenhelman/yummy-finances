@@ -133,12 +133,27 @@ export async function requireMemberApi(tenant: Tenant, minRole: MembershipRole):
   return access.kind === "low-role" ? Response.json({ error: "forbidden" }, { status: 403 }) : Response.json({ error: "not_found" }, { status: 404 });
 }
 
-/** The signed-in user, for the pages that belong to no tenant ("/", /plaid/oauth). Signed out goes to /login. */
-export async function requireSignedIn(): Promise<{ userId: string | null }> {
-  if (isDevAuthBypass()) return { userId: (await platformAdmin(db))?.id ?? null };
+export type SignedIn = { userId: string | null; email: string | null; actor: string };
+
+async function currentUser(): Promise<SignedIn | "signed-out"> {
+  if (isDevAuthBypass()) {
+    const admin = await platformAdmin(db);
+    return { userId: admin?.id ?? null, email: admin?.email ?? null, actor: admin?.email ?? "dev@localhost" };
+  }
   const session = await verifySessionToken((await cookies()).get(SESSION_COOKIE)?.value);
-  if (!session || (session.via === "passcode" && passcodeStatus() !== "enabled")) redirect("/login");
+  if (!session || (session.via === "passcode" && passcodeStatus() !== "enabled")) return "signed-out";
   const user = await sessionUser(db, session);
-  if (!user) redirect("/login");
-  return { userId: user.id };
+  if (!user) return "signed-out";
+  const passcode = session.via === "passcode";
+  return { userId: user.id, email: passcode ? null : user.email, actor: passcode ? "passcode" : user.email };
 }
+
+/** The signed-in user, for the pages that belong to no tenant ("/", /plaid/oauth, /banks). Signed out goes to /login. */
+export async function requireSignedIn(): Promise<SignedIn> {
+  const who = await currentUser();
+  if (who === "signed-out") redirect("/login");
+  return who;
+}
+
+/** The same for an API route that belongs to a person (/api/banks): signed out goes to /login, like the tenant routes. */
+export const requireSignedInApi = requireSignedIn;

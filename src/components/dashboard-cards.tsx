@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { ConnectButton } from "@/app/t/[slug]/connections/connect-button";
 import type { ConnectorDb } from "@/lib/clover/credentials";
 import { bankNeedsAttention, checkClover, hasSales, type BankCardState, type BankSummary, type ReviewCardData } from "@/lib/dashboard";
 import { LOCAL_SALES_TAX_RATE_LABEL, formatDateTime, monthLabel, percent } from "@/lib/format";
@@ -50,8 +49,8 @@ export function BankCard({ slug, bank, timezone }: { slug: string; bank: BankCar
 
       {bank.kind === "none" ? (
         <>
-          <p>Connect the business bank account so expenses can be pulled in automatically.</p>
-          <Link href={tenantPath(slug, "/connections")} className="btn btn-primary">Connect your bank</Link>
+          <p>Connect a bank on My banks, then assign its accounts to this business, so expenses can be pulled in automatically.</p>
+          <Link href="/banks" className="btn btn-primary">Connect your bank</Link>
         </>
       ) : null}
 
@@ -75,6 +74,15 @@ export function BankCard({ slug, bank, timezone }: { slug: string; bank: BankCar
   );
 }
 
+/** Reconnecting is the bank login's owner's: the one who signs in at the bank. They do it on My banks. */
+function Reconnect({ bank }: { bank: Extract<BankSummary, { kind: "connected" }> }) {
+  return (
+    <p className="small">
+      {bank.ownerName ? `${bank.ownerName} signs in at this bank, so they` : "Whoever signs in at this bank"} can reconnect it on <Link href="/banks">My banks</Link>.
+    </p>
+  );
+}
+
 function BankLine({ slug, bank, timezone }: { slug: string; bank: BankSummary; timezone: string }) {
   const name = bank.institution ?? "Your bank";
   if (bank.kind === "unusable") {
@@ -94,15 +102,15 @@ function BankLine({ slug, bank, timezone }: { slug: string; bank: BankSummary; t
       {bank.status === "LOGIN_REQUIRED" ? (
         <div className="alert alert-warn" role="alert">
           <strong>{name} needs you to sign in again</strong>
-          <p>New transactions from this bank are paused until you reconnect. It takes about a minute.</p>
-          <ConnectButton slug={slug} mode="reconnect" itemId={bank.itemId} label={`Reconnect ${name}`} />
+          <p>New transactions from this bank are paused until it is reconnected. It takes about a minute.</p>
+          <Reconnect bank={bank} />
         </div>
       ) : null}
       {bank.status === "PENDING_EXPIRATION" ? (
         <div className="alert alert-warn" role="status">
           <strong>{name}&rsquo;s permission expires soon</strong>
           <p>Reconnect now so syncing doesn&rsquo;t stop.</p>
-          <ConnectButton slug={slug} mode="reconnect" itemId={bank.itemId} label={`Reconnect ${name}`} />
+          <Reconnect bank={bank} />
         </div>
       ) : null}
       {bank.status === "ERROR" ? (

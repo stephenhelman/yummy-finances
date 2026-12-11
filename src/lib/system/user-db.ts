@@ -11,7 +11,7 @@ export function userDb(userId: string, client: PrismaClient = db) {
   return {
     user: () => client.user.findUnique({ where: { id: userId } }),
     memberships: () =>
-      client.membership.findMany({ where: { userId }, select: { role: true, business: { select: { id: true, slug: true, name: true, type: true } } }, orderBy: { createdAt: "asc" } }),
+      client.membership.findMany({ where: { userId }, select: { role: true, business: { select: { id: true, slug: true, name: true, type: true, timezone: true } } }, orderBy: { createdAt: "asc" } }),
     /** The banks this person signs in to. A bank with no recorded owner is nobody's. */
     plaidItems: (environment?: string) =>
       client.plaidItem.findMany({ where: { ownerUserId: userId, ...(environment ? { environment } : {}) }, omit: noToken, orderBy: { createdAt: "asc" } }),

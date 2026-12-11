@@ -1,4 +1,5 @@
 import { monthLabel } from "@/lib/format";
+import { tenantPart } from "@/lib/plaid/sync";
 import type { ManualSyncResult } from "@/lib/sync-now";
 
 // Plain-language result of a manual sync, for the owner. Persisted so the dashboard can show the last run.
@@ -12,7 +13,8 @@ export type SyncSummary = {
   lines: string[];
 };
 
-export function summarizeSync(result: ManualSyncResult, at: Date, atLabel: string): SyncSummary {
+/** `businessId`: the tenant it is for. A bank login can serve several tenants; each is told only about its own rows. */
+export function summarizeSync(result: ManualSyncResult, at: Date, atLabel: string, businessId: string): SyncSummary {
   const lines: string[] = [];
   let plaidOk = true;
   let cloverOk = true;
@@ -36,12 +38,12 @@ export function summarizeSync(result: ManualSyncResult, at: Date, atLabel: strin
         lines.push(`${label}: skipped. ${r.message ?? "The bank connection needs attention. Open Connections."}`);
       } else if (r.outcome === "not_ready") lines.push(`${label}: Plaid is still preparing your transactions. Try again in a minute.`);
       else {
-        const c = r.counts;
+        const { counts: c, rulesError } = tenantPart(r, businessId);
         const changes = c.created + c.updated + c.removed;
         let line = changes === 0 ? `${label}: up to date.` : `${label}: ${c.created} new, ${c.updated} changed, ${c.removed} removed.`;
         if (c.late) line += ` ${c.late} landed in a month that was already closed.`;
         if (c.audited) line += ` ${c.audited} need a look.`;
-      if (r.rulesError) line += " Sorting them into categories failed; it retries on the next sync.";
+      if (rulesError) line += " Sorting them into categories failed; it retries on the next sync.";
         lines.push(line);
       }
     });

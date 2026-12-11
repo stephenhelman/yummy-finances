@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePlaidLink } from "react-plaid-link";
 import { clearLink, saveLink } from "@/components/plaid-storage";
-import { tenantApiPath } from "@/lib/paths";
 
 const post = (url: string, body?: unknown) =>
   fetch(url, { method: "POST", ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
@@ -15,7 +14,7 @@ const TOKEN_ERRORS: Record<string, string> = {
   redirect_uri_problem: "The bank return address isn't registered with Plaid yet. See DEPLOY.md, step 1.",
 };
 
-type Props = { slug: string; label?: string } & ({ mode?: "connect" } | { mode: "reconnect"; itemId: string });
+type Props = { label?: string } & ({ mode?: "connect" } | { mode: "reconnect"; itemId: string });
 
 /**
  * Connect: the link token is requested when the button is clicked (it marks a connection as in
@@ -24,8 +23,7 @@ type Props = { slug: string; label?: string } & ({ mode?: "connect" } | { mode: 
  */
 export function ConnectButton(props: Props) {
   const router = useRouter();
-  const { slug } = props;
-  const api = useCallback((path: string) => tenantApiPath(slug, path), [slug]);
+  const api = useCallback((path: string) => `/api/banks${path}`, []);
   const mode = props.mode ?? "connect";
   const itemId = props.mode === "reconnect" ? props.itemId : null;
   const [token, setToken] = useState<string | null>(null);
@@ -38,7 +36,7 @@ export function ConnectButton(props: Props) {
   /** A link token, or the message to show instead. */
   const fetchToken = useCallback(async (): Promise<{ token: string } | { error: string }> => {
     try {
-      const r = await (mode === "connect" ? post(api("/plaid/link-token")) : post(api("/plaid/link-token/update"), { item_id: itemId }));
+      const r = await (mode === "connect" ? post(api("/link-token")) : post(api("/link-token/update"), { item_id: itemId }));
       const body = (await r.json()) as { link_token?: string; error?: string; message?: string };
       if (body.link_token) return { token: body.link_token };
       return { error: body.message ?? TOKEN_ERRORS[body.error ?? ""] ?? "Couldn't start the bank connection. Try again in a moment." };
@@ -61,7 +59,7 @@ export function ConnectButton(props: Props) {
   }, [mode, fetchToken]);
 
   const onSuccess = useCallback(
-    async (publicToken: string | null, metadata?: { institution?: { institution_id?: string } | null }) => {
+    async (publicToken: string | null) => {
       opened.current = false;
       setSaving(true);
       clearLink();
@@ -69,9 +67,9 @@ export function ConnectButton(props: Props) {
       const r =
         mode === "connect"
           ? publicToken
-            ? await post(api("/plaid/exchange"), { public_token: publicToken, institution_id: metadata?.institution?.institution_id })
+            ? await post(api("/exchange"), { public_token: publicToken })
             : null
-          : await post(api("/plaid/reconnect"), { item_id: itemId });
+          : await post(api("/reconnect"), { item_id: itemId });
       if (r?.ok) {
         setToken(null);
         router.refresh();
@@ -79,7 +77,7 @@ export function ConnectButton(props: Props) {
         return;
       }
       const body = (await r?.json().catch(() => null)) as { error?: string; institution?: string | null } | null;
-      if (body?.error === "institution_already_connected") setError(`${body.institution ?? "That bank"} is already connected. Nothing was added.`);
+      if (body?.error === "institution_already_connected") setError(`That is the same ${body.institution ?? "bank"} login you already have, so nothing was added. A second, different login at the same bank is fine.`);
       else if (body?.error === "connect_in_progress") setError(TOKEN_ERRORS.connect_in_progress);
       else setError(mode === "connect" ? "Connecting failed. Nothing was saved." : "Reconnecting didn't finish. Try again.");
       setToken(null);
@@ -95,7 +93,7 @@ export function ConnectButton(props: Props) {
     clearLink();
     if (mode === "connect") {
       setToken(null); // a link token is single-use; the next click asks for a fresh one
-      void fetch(api("/plaid/link-token"), { method: "DELETE" }).catch(() => undefined); // free the in-flight slot
+      void fetch(api("/link-token"), { method: "DELETE" }).catch(() => undefined); // free the in-flight slot
     }
   }, [mode, api]);
 
@@ -104,10 +102,10 @@ export function ConnectButton(props: Props) {
   const launch = useCallback(() => {
     if (!token) return;
     // Banks that use OAuth send the user away and back; Link must be re-opened with this same token.
-    saveLink(mode === "connect" ? { token, mode, slug } : { token, mode, slug, itemId: itemId! });
+    saveLink(mode === "connect" ? { token, mode } : { token, mode, itemId: itemId! });
     opened.current = true;
     open();
-  }, [token, mode, itemId, slug, open]);
+  }, [token, mode, itemId, open]);
 
   useEffect(() => {
     if (wantOpen.current && token && ready) {
@@ -141,7 +139,7 @@ export function ConnectButton(props: Props) {
   );
 }
 
-export function CheckHealthButton({ slug, itemId }: { slug: string; itemId: string }) {
+export function CheckHealthButton({ itemId }: { itemId: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   return (
@@ -151,7 +149,7 @@ export function CheckHealthButton({ slug, itemId }: { slug: string; itemId: stri
       disabled={busy}
       onClick={async () => {
         setBusy(true);
-        await post(tenantApiPath(slug, "/plaid/health"), { item_id: itemId });
+        await post("/api/banks/health", { item_id: itemId });
         router.refresh();
         setBusy(false);
       }}

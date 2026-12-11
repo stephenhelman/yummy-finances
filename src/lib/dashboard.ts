@@ -16,7 +16,7 @@ type Business = { id: string; timezone: string };
 
 export type BankSummary =
   | { kind: "unusable"; itemId: string; institution: string | null; message: string }
-  | { kind: "connected"; itemId: string; institution: string | null; status: ItemStatus; lastSyncAt: Date | null; errorCode: string | null };
+  | { kind: "connected"; itemId: string; institution: string | null; status: ItemStatus; lastSyncAt: Date | null; errorCode: string | null; ownerName: string | null };
 
 export type BankCardState =
   | { kind: "config_error"; message: string }
@@ -33,7 +33,7 @@ export async function loadBankCard(scope: TenantScope): Promise<BankCardState> {
   } catch (e) {
     return { kind: "config_error", message: (e as Error).message };
   }
-  const items = await scope.banks.list(env);
+  const items = await scope.banks.listWithAccounts(env);
   if (!items.length) return { kind: "none" };
   const banks: BankSummary[] = items.map((item) => {
     try {
@@ -42,7 +42,7 @@ export async function loadBankCard(scope: TenantScope): Promise<BankCardState> {
       if (e instanceof PlaidItemUnusableError) return { kind: "unusable", itemId: item.id, institution: item.institutionName, message: e.message };
       throw e;
     }
-    return { kind: "connected", itemId: item.id, institution: item.institutionName, status: item.status, lastSyncAt: item.lastSyncAt, errorCode: item.lastErrorCode };
+    return { kind: "connected", itemId: item.id, institution: item.institutionName, status: item.status, lastSyncAt: item.lastSyncAt, errorCode: item.lastErrorCode, ownerName: item.ownerUser ? item.ownerUser.name ?? item.ownerUser.email : null };
   });
   return { kind: "banks", banks };
 }

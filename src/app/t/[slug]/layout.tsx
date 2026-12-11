@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { AdminNav } from "@/components/admin-nav";
 import { tenantPath } from "@/lib/paths";
 import { requireTenant } from "@/lib/system/request-tenant";
@@ -27,9 +28,12 @@ export default async function TenantLayout({ children, params }: { children: Rea
               <small>Yummy Finances</small>
               {business.name}
             </div>
-            <form method="post" action="/api/auth/logout">
-              <button type="submit" className="btn btn-ghost btn-sm">Sign out</button>
-            </form>
+            <div className="row">
+              <Link href="/banks" className="btn btn-ghost btn-sm">My banks</Link>
+              <form method="post" action="/api/auth/logout">
+                <button type="submit" className="btn btn-ghost btn-sm">Sign out</button>
+              </form>
+            </div>
           </div>
           <AdminNav base={tenantPath(business.slug)} reviewCount={reviewCount} />
         </div>

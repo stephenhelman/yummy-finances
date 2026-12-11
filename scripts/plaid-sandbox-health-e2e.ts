@@ -7,9 +7,10 @@ import { Products } from "plaid";
 import { db } from "../src/lib/db";
 import { decrypt } from "../src/lib/crypto";
 import { PLAID_DAYS_REQUESTED } from "../src/lib/plaid-config";
-import { checkItemHealth, completeReconnect, connectItem, abandonLink, createLinkToken, lockHolder, createUpdateLinkToken, getPlaid, plaidErrorSummary, refreshAccounts } from "../src/lib/plaid";
+import { checkItemHealth, completeReconnect, connectItem, abandonLink, createLinkToken, createUpdateLinkToken, getPlaid, plaidErrorSummary, refreshAccounts } from "../src/lib/plaid";
 import { removeSandbox } from "./plaid-sandbox-remove";
-import { systemScope } from "../src/lib/system/scope";
+import { userBanks } from "../src/lib/system/user-banks";
+import { ownerOf } from "./lib/sandbox-bank";
 import { scriptTenant } from "./lib/tenant-arg";
 
 async function main() {
@@ -17,7 +18,8 @@ async function main() {
   assert.equal(env, "sandbox", "sandbox only");
   const business = await scriptTenant(db);
   await removeSandbox(business.id);
-  const scope = systemScope(business.id);
+  const person = await ownerOf(db, business.id);
+  const scope = userBanks(person.id); // the login's owner
 
   try {
     // --- connect, then check the type-based include defaults
@@ -74,8 +76,8 @@ async function main() {
     assert.ok(upd.startsWith("link-sandbox-"));
     console.log("update-mode link_token created");
     // several banks are allowed, so a connect token is still issued (duplicates are refused at exchange)
-    assert.ok((await createLinkToken(scope)).startsWith("link-sandbox-"));
-    await abandonLink(lockHolder(null, business.id));
+    assert.ok((await createLinkToken(person.id)).startsWith("link-sandbox-"));
+    await abandonLink(person.id);
 
     // --- completeReconnect is honest: Link not completed, so Plaid still says login required
     const re = await completeReconnect(scope, item.id);

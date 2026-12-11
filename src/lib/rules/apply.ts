@@ -65,7 +65,8 @@ export interface RulesStore {
   clearUnprocessedKinds(): Promise<number>;
 }
 
-export type ApplyScope = { all: true } | { plaidTransactionIds: string[] };
+/** `dates`: re-evaluate around these days (YYYY-MM-DD) whatever changed there, e.g. after rows left or arrived with an account. */
+export type ApplyScope = { all: true } | { plaidTransactionIds: string[] } | { dates: string[] };
 
 export type ApplyResult = {
   considered: number; // rows in the write window
@@ -122,8 +123,8 @@ export async function applyRules(store: RulesStore, scope: ApplyScope): Promise<
   // edge of the write window still sees the other side of its pair.
   let write: { from: string; to: string } | null = null;
   let load: { from: string; to: string } | null = null;
-  if ("plaidTransactionIds" in scope) {
-    const dates = (await store.datesOf(scope.plaidTransactionIds)).sort();
+  if ("plaidTransactionIds" in scope || "dates" in scope) {
+    const dates = ("dates" in scope ? [...scope.dates] : await store.datesOf(scope.plaidTransactionIds)).sort();
     if (!dates.length) return { considered: 0, changed: 0, unchanged: 0, skippedManual: 0, skippedLocked: 0, needsReview: 0, window: null, legacyCleared: 0 };
     write = { from: addDays(dates[0], -PAIR_WINDOW_DAYS), to: addDays(dates[dates.length - 1], PAIR_WINDOW_DAYS) };
     load = { from: addDays(write.from, -PAIR_WINDOW_DAYS), to: addDays(write.to, PAIR_WINDOW_DAYS) };

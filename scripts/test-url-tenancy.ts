@@ -59,16 +59,15 @@ function oauthStorage() {
     setItem: (k: string, v: string) => void store.set(k, v),
     removeItem: (k: string) => void store.delete(k),
   };
-  saveLink({ token: "link-1", slug: "other-llc", mode: "reconnect", itemId: "item-1" });
-  assert.deepEqual(parseLink(readRawLink()), { token: "link-1", slug: "other-llc", mode: "reconnect", itemId: "item-1" });
-  assert.equal(tenantPath(parseLink(readRawLink())!.slug, "/connections"), "/t/other-llc/connections");
-  saveLink({ token: "link-2", slug: "shop", mode: "connect" });
-  assert.deepEqual(parseLink(readRawLink()), { token: "link-2", slug: "shop", mode: "connect" });
+  saveLink({ token: "link-1", mode: "reconnect", itemId: "item-1" });
+  assert.deepEqual(parseLink(readRawLink()), { token: "link-1", mode: "reconnect", itemId: "item-1" });
+  saveLink({ token: "link-2", mode: "connect" });
+  assert.deepEqual(parseLink(readRawLink()), { token: "link-2", mode: "connect" });
   clearLink();
   assert.equal(parseLink(readRawLink()), null);
-  // without a usable slug there is no tenant to finish for
-  assert.equal(parseLink(JSON.stringify({ token: "t", mode: "connect" })), null);
-  assert.equal(parseLink(JSON.stringify({ token: "t", mode: "connect", slug: "../../api/admin" })), null);
+  // a reconnect has to say which bank; nothing about a business is kept (a bank login belongs to a person)
+  assert.equal(parseLink(JSON.stringify({ token: "t", mode: "reconnect" })), null);
+  assert.deepEqual(parseLink(JSON.stringify({ token: "t", mode: "connect", slug: "../../api/admin" })), { token: "t", mode: "connect" });
 }
 
 function links() {
