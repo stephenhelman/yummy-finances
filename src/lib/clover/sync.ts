@@ -167,7 +167,7 @@ async function syncOneMonth(db: Client, ctx: {
     });
   }
   if (updP.length) {
-    await updateInChunks(db, updP, (p) => db.cloverPayment.update({ where: { cloverId: p.cloverId }, data: { ...p, raw: json(p.raw) } }));
+    await updateInChunks(db, updP, (p) => db.cloverPayment.update({ where: { businessId_cloverId: { businessId, cloverId: p.cloverId } }, data: { ...p, raw: json(p.raw) } }));
   }
 
   // Refunds
@@ -188,7 +188,7 @@ async function syncOneMonth(db: Client, ctx: {
     });
   }
   if (updR.length) {
-    await updateInChunks(db, updR, (r) => db.cloverRefund.update({ where: { cloverId: r.cloverId }, data: { ...r, raw: json(r.raw) } }));
+    await updateInChunks(db, updR, (r) => db.cloverRefund.update({ where: { businessId_cloverId: { businessId, cloverId: r.cloverId } }, data: { ...r, raw: json(r.raw) } }));
   }
 
   // Orders (discounts). Same window and idempotency as payments: new rows are created, changed rows updated, the rest untouched.

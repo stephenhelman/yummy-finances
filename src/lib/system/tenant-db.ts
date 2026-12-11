@@ -2,8 +2,8 @@
 // limited that way is refused. This is a second wall: callers keep passing businessId themselves.
 //
 // What it cannot do: it limits the rows a query is ABOUT, not what those rows point at. A row of this tenant holding
-// another tenant's categoryId (or account, rule, group...) is stopped only by database constraints (build step 10), and
-// until then `include` would follow it.
+// another tenant's categoryId (or account, rule, group...) is stopped by the database: those foreign keys include
+// businessId (see prisma/schema.prisma).
 //
 // Not here: User and Membership (user-db.ts), PlaidItem (user-db.ts by owner, tenant-banks.ts by tenant), Business
 // (tenant-settings.ts), and sign-in tokens. Its type offers only the tenant models, so reaching for another does not compile.

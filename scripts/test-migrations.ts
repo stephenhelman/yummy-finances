@@ -81,6 +81,39 @@ async function tenantFreeLogins(dir: string) {
   await db.close();
 }
 
+/** The tenant-matching migration applies nothing when a row already points across tenants. */
+async function tenantMatching(dir: string) {
+  const NAME = "20261210100000_tenant_matching_constraints";
+  const sql = readFileSync(join(dir, NAME, "migration.sql"), "utf8");
+  const run = async (bad: "category" | "pair" | null) => {
+    const db = new PGlite();
+    for (const m of readdirSync(dir).filter((d) => /^\d+_/.test(d) && d < NAME).sort()) await db.exec(readFileSync(join(dir, m, "migration.sql"), "utf8"));
+    for (const t of ["a", "b"]) {
+      await db.exec(`INSERT INTO "Business"(id,name,timezone,"ownerEmail","updatedAt",type,slug,"incomeSource") VALUES ('${t}','${t}','UTC','o@x.com',now(),'BUSINESS','${t}','NONE')`);
+      await db.exec(`INSERT INTO "PlaidItem"(id,"businessId","plaidItemId",environment,"accessTokenEnc","updatedAt") VALUES ('item-${t}','${t}','item-${t}','sandbox','x',now())`);
+      await db.exec(`INSERT INTO "BankAccount"(id,"businessId","plaidItemId","plaidAccountId",name,"updatedAt") VALUES ('acct-${t}','${t}','item-${t}','acct-${t}','n',now())`);
+      await db.exec(`INSERT INTO "BankTransaction"(id,"businessId","accountId","plaidTransactionId",date,"amountCents","rawDescription","updatedAt") VALUES ('txn-${t}','${t}','acct-${t}','txn-${t}','2026-01-01',1,'x',now())`);
+      await db.exec(`INSERT INTO "Category"(id,"businessId",name,section,"updatedAt") VALUES ('cat-${t}','${t}','n','OPEX',now())`);
+    }
+    if (bad === "category") await db.exec(`UPDATE "BankTransaction" SET "categoryId"='cat-b' WHERE id='txn-a'`);
+    if (bad === "pair") await db.exec(`UPDATE "BankTransaction" SET "pairId"='txn-b' WHERE id='txn-a'`);
+    return db;
+  };
+  const applied = async (db: PGlite) => (await db.query(`SELECT 1 FROM pg_indexes WHERE indexname = 'CloverPayment_businessId_cloverId_key'`)).rows.length === 1;
+
+  const good = await run(null);
+  await good.exec(sql);
+  assert.ok(await applied(good));
+  await good.close();
+  for (const [bad, message] of [["category", /BankTransaction_businessId_categoryId_fkey/], ["pair", /tenant mismatch: BankTransaction\.pairId: 1/]] as const) {
+    const db = await run(bad);
+    await rejects(db.exec(sql), message, bad);
+    await db.exec("ROLLBACK");
+    assert.ok(!(await applied(db)), `${bad}: nothing applied`);
+    await db.close();
+  }
+}
+
 async function main() {
   const db = new PGlite();
   const dir = join(process.cwd(), "prisma/migrations");
@@ -121,7 +154,8 @@ async function main() {
   await db.close();
   await tenantBackfill(dir);
   await tenantFreeLogins(dir);
-  console.log("migrations + snapshot trigger + tenant backfill + tenant-free logins ok");
+  await tenantMatching(dir);
+  console.log("migrations + snapshot trigger + tenant backfill + tenant-free logins + tenant matching ok");
 }
 main().catch((e) => {
   console.error(e);

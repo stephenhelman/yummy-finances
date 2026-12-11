@@ -9,6 +9,9 @@ datasource db {
 
 // Conventions
 // - A Business row is a tenant. Every data table carries businessId. User and Membership say who may open which tenant.
+// - A row and the row it points at belong to the same tenant: those foreign keys are (businessId, parentId) -> (businessId, id).
+//   onDelete is Restrict (SetNull would null businessId too). onUpdate is Cascade only on account -> transaction -> settlement,
+//   which move together; everywhere else a parent can't change tenant while something points at it.
 // - Money is Int cents. Bank amounts follow Plaid: positive = money OUT.
 // - Months are "YYYY-MM" strings in the business timezone.
 
@@ -231,6 +234,7 @@ model PlaidItem {
   // Trial-plan Items are non-recyclable, so a double submit or race must not be able to
   // create a second Item for a bank that is already connected. Postgres treats NULLs as
   // distinct, so legacy rows without an institutionId never collide (they are backfilled).
+  @@unique([businessId, id]) // target of the tenant-matching foreign keys
   @@unique([businessId, environment, institutionId])
   @@index([ownerUserId])
 }
@@ -240,7 +244,7 @@ model BankAccount {
   businessId        String
   business          Business  @relation(fields: [businessId], references: [id])
   plaidItemId       String
-  plaidItem         PlaidItem @relation(fields: [plaidItemId], references: [id])
+  plaidItem         PlaidItem @relation(fields: [businessId, plaidItemId], references: [businessId, id], onDelete: Restrict, onUpdate: NoAction)
   plaidAccountId    String    @unique
   name              String
   mask              String?
@@ -256,6 +260,7 @@ model BankAccount {
 
   transactions BankTransaction[]
 
+  @@unique([businessId, id]) // target of the tenant-matching foreign keys
   @@index([businessId])
 }
 
@@ -272,6 +277,7 @@ model CategoryGroup {
 
   categories Category[]
 
+  @@unique([businessId, id]) // target of the tenant-matching foreign keys
   @@unique([businessId, name])
   @@index([businessId, sortOrder])
 }
@@ -288,7 +294,7 @@ model Category {
   section        CategorySection
   key            String? // stable code for template lines the app treats specially ("wages", "sales-tax", ...); survives renames
   groupId        String?
-  group          CategoryGroup?    @relation(fields: [groupId], references: [id])
+  group          CategoryGroup?    @relation(fields: [businessId, groupId], references: [businessId, id], onDelete: Restrict, onUpdate: NoAction)
   treatment      CategoryTreatment @default(PNL_EXPENSE)
   nonPlKind      TransactionKind? // NON_PL only: the kind a manual pick derives (Payments -> CARD_PAYMENT, Other Transfers -> INTERNAL_TRANSFER, ...)
   showWhenZero   Boolean           @default(true)
@@ -302,6 +308,7 @@ model Category {
   rules        Rule[]
   transactions BankTransaction[]
 
+  @@unique([businessId, id]) // target of the tenant-matching foreign keys
   @@unique([businessId, name])
   @@unique([businessId, key])
   @@index([businessId, section])
@@ -323,7 +330,7 @@ model Rule {
   amountMaxCents Int?
   kind           TransactionKind @default(EXPENSE)
   categoryId     String? // required for EXPENSE / VENDOR_REFUND, null for every other kind
-  category       Category?       @relation(fields: [categoryId], references: [id])
+  category       Category?       @relation(fields: [businessId, categoryId], references: [businessId, id], onDelete: Restrict, onUpdate: NoAction)
   priority       Int             @default(100) // lower runs first
   confirmed      Boolean         @default(false) // seeded rules start unconfirmed
   source         RuleSource      @default(USER)
@@ -334,6 +341,7 @@ model Rule {
 
   transactions BankTransaction[]
 
+  @@unique([businessId, id]) // target of the tenant-matching foreign keys
   @@unique([businessId, key])
   @@index([businessId, active, priority])
 }
@@ -343,7 +351,7 @@ model BankTransaction {
   businessId           String
   business             Business         @relation(fields: [businessId], references: [id])
   accountId            String
-  account              BankAccount      @relation(fields: [accountId], references: [id])
+  account              BankAccount      @relation(fields: [businessId, accountId], references: [businessId, id], onDelete: Restrict, onUpdate: Cascade)
   plaidTransactionId   String           @unique
   pendingTransactionId String? // on a posted row: the pending row it replaces
   pending              Boolean          @default(false)
@@ -361,10 +369,10 @@ model BankTransaction {
   // Classification (written by src/lib/rules/apply.ts; null kind = an outflow nothing has classified yet)
   kind                 TransactionKind?
   categoryId           String?
-  category             Category?        @relation(fields: [categoryId], references: [id])
+  category             Category?        @relation(fields: [businessId, categoryId], references: [businessId, id], onDelete: Restrict, onUpdate: NoAction)
   categorySource       CategorySource   @default(NONE)
   ruleId               String?
-  rule                 Rule?            @relation(fields: [ruleId], references: [id])
+  rule                 Rule?            @relation(fields: [businessId, ruleId], references: [businessId, id], onDelete: Restrict, onUpdate: NoAction)
   pairId               String? // both sides of a transfer / card payment share it (the smaller of the two transaction ids)
   reviewStatus         ReviewStatus     @default(NEEDS_REVIEW)
   confirmed            Boolean          @default(false) // decided by a confirmed rule, a pair, a system rule or a person
@@ -383,6 +391,7 @@ model BankTransaction {
 
   settlement Settlement?
 
+  @@unique([businessId, id]) // target of the tenant-matching foreign keys
   @@index([businessId, date])
   @@index([businessId, categoryId])
   @@index([businessId, kind, categoryId])
@@ -394,7 +403,7 @@ model CloverPayment {
   id                String         @id @default(cuid())
   businessId        String
   business          Business       @relation(fields: [businessId], references: [id])
-  cloverId          String         @unique
+  cloverId          String
   createdTime       DateTime // server time
   clientCreatedTime DateTime? // device time; differs from createdTime for offline payments
   saleTime          DateTime // the date used for ALL month assignment
@@ -418,6 +427,8 @@ model CloverPayment {
 
   refunds CloverRefund[]
 
+  @@unique([businessId, id]) // target of the tenant-matching foreign keys
+  @@unique([businessId, cloverId])
   @@index([businessId, createdTime])
   @@index([businessId, saleTime])
 }
@@ -426,10 +437,10 @@ model CloverRefund {
   id                String         @id @default(cuid())
   businessId        String
   business          Business       @relation(fields: [businessId], references: [id])
-  cloverId          String         @unique
+  cloverId          String
   cloverPaymentId   String? // Clover's payment id; paymentId is set once that payment is in our DB
   paymentId         String?
-  payment           CloverPayment? @relation(fields: [paymentId], references: [id])
+  payment           CloverPayment? @relation(fields: [businessId, paymentId], references: [businessId, id], onDelete: Restrict, onUpdate: NoAction)
   tenderId          String? // the refunded payment's tender
   tenderLabel       String?
   isCash            Boolean        @default(false)
@@ -448,6 +459,7 @@ model CloverRefund {
   createdAt         DateTime       @default(now())
   updatedAt         DateTime       @updatedAt
 
+  @@unique([businessId, cloverId])
   @@index([businessId, createdTime])
   @@index([businessId, cloverPaymentId])
   @@index([businessId, saleTime])
@@ -494,7 +506,7 @@ model Settlement {
   businessId        String
   business          Business              @relation(fields: [businessId], references: [id])
   bankTransactionId String                @unique
-  bankTransaction   BankTransaction       @relation(fields: [bankTransactionId], references: [id])
+  bankTransaction   BankTransaction       @relation(fields: [businessId, bankTransactionId], references: [businessId, id], onDelete: Restrict, onUpdate: Cascade)
   periodStart       DateTime
   periodEnd         DateTime
   depositCents      Int
@@ -505,6 +517,7 @@ model Settlement {
   createdAt         DateTime              @default(now())
   updatedAt         DateTime              @updatedAt
 
+  @@unique([businessId, bankTransactionId])
   @@index([businessId, periodEnd])
 }
 
@@ -558,7 +571,7 @@ model JobRun {
 }
 
 model AuditLog {
-  id         String   @id @default(cuid())
+  id         String    @id @default(cuid())
   businessId String? // null only for sign-in events (database check): everything else is about one tenant
   business   Business? @relation(fields: [businessId], references: [id], onDelete: Restrict)
   actor      String
@@ -566,7 +579,7 @@ model AuditLog {
   entity     String?
   entityId   String?
   payload    Json?
-  createdAt  DateTime @default(now())
+  createdAt  DateTime  @default(now())
 
   @@index([businessId, createdAt])
 }

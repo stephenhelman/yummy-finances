@@ -36,6 +36,103 @@ function schemaCoverage() {
 const refused = (p: PromiseLike<unknown>, message: RegExp) => assert.rejects(async () => await p, (e: unknown) => e instanceof TenantViolation && message.test(e.message));
 const notFound = (p: PromiseLike<unknown>) => assert.rejects(async () => await p, (e: unknown) => (e as { code?: string }).code === "P2025");
 
+/**
+ * Expects a constraint error from the database (the tenant client lets a bare foreign id through). PGlite's socket drops the
+ * connection after any database error, so a throwaway query is repeated until the pool has a working one again.
+ */
+async function rejected(client: PrismaClient, code: "P2002" | "P2003", p: PromiseLike<unknown>, what: string) {
+  await assert.rejects(async () => await p, (e: unknown) => (e as { code?: string }).code === code, what);
+  for (let i = 0; i < 5; i++) {
+    try {
+      await client.business.count();
+      return;
+    } catch {
+      /* the dropped connection */
+    }
+  }
+  throw new Error(`no connection after: ${what}`);
+}
+
+async function tenantMatching(client: PrismaClient, a: SeededTenant, b: SeededTenant, [dbA, dbB]: ReturnType<typeof tenantDb>[]) {
+  const foreignKey = (p: PromiseLike<unknown>, what: string) => rejected(client, "P2003", p, what);
+  /** One row of each parent and child per tenant. */
+  async function rows(t: SeededTenant, tdb: ReturnType<typeof tenantDb>, tag: string) {
+    const at = new Date("2026-06-10T00:00:00Z");
+    const item = await client.plaidItem.findFirstOrThrow({ where: { businessId: t.id } });
+    const group = await tdb.categoryGroup.create({ data: { businessId: t.id, name: `FK ${tag}` } });
+    const category = await tdb.category.create({ data: { businessId: t.id, name: `FK ${tag}`, section: "OPEX", groupId: group.id } });
+    const rule = await tdb.rule.create({ data: { businessId: t.id, pattern: `FK${tag}`, categoryId: category.id } });
+    const account = await tdb.bankAccount.create({ data: { businessId: t.id, plaidItemId: item.id, plaidAccountId: `fk-${tag}`, name: "FK" } });
+    const txn = await tdb.bankTransaction.create({ data: { businessId: t.id, accountId: account.id, plaidTransactionId: `fk-${tag}`, date: at, amountCents: 1, rawDescription: "FK" } });
+    const payment = await tdb.cloverPayment.create({ data: { businessId: t.id, cloverId: `fk-${tag}`, createdTime: at, saleTime: at, saleTimeSource: "SERVER", amountCents: 1, result: "SUCCESS", raw: {} } });
+    const refund = await tdb.cloverRefund.create({ data: { businessId: t.id, cloverId: `fk-${tag}`, createdTime: at, saleTime: at, saleTimeSource: "SERVER", amountCents: 1, status: "SUCCESS", raw: {} } });
+    return { item, group, category, rule, account, txn, payment, refund };
+  }
+  const mine = await rows(b, dbB, "b");
+  const theirs = await rows(a, dbA, "a");
+  const biz = { businessId: b.id };
+  const at = new Date("2026-06-11T00:00:00Z");
+  let n = 0;
+  const next = () => `fk-new-${++n}`;
+  const txn = (extra: object) => ({ ...biz, accountId: mine.account.id, plaidTransactionId: next(), date: at, amountCents: 1, rawDescription: "FK", ...extra });
+  const settlement = (bankTransactionId: string) => ({ ...biz, bankTransactionId, periodStart: at, periodEnd: at, depositCents: 1, cloverGrossCents: 1, impliedFeeCents: 0, matchStatus: "MATCHED" as const });
+  const own = await dbB.settlement.create({ data: settlement(mine.txn.id) });
+  const spare = await dbB.bankTransaction.create({ data: txn({}) });
+
+  const snapshot = async () => {
+    const out: unknown[] = [];
+    for (const m of ["category", "categoryGroup", "rule", "bankAccount", "bankTransaction", "cloverRefund", "settlement"] as const)
+      out.push(await (client[m] as unknown as { findMany(x: object): Promise<unknown[]> }).findMany({ orderBy: { id: "asc" } }));
+    return JSON.stringify(out);
+  };
+  const before = await snapshot();
+
+  for (const db of [dbB, client as unknown as ReturnType<typeof tenantDb>]) {
+    // transaction -> category, rule, account
+    await foreignKey(db.bankTransaction.create({ data: txn({ categoryId: theirs.category.id }) }), "create txn, A's category");
+    await foreignKey(db.bankTransaction.update({ where: { id: mine.txn.id }, data: { categoryId: theirs.category.id } }), "update txn, A's category");
+    await foreignKey(db.bankTransaction.updateMany({ where: { ...biz, id: mine.txn.id }, data: { categoryId: theirs.category.id } }), "updateMany txn, A's category");
+    await foreignKey(db.bankTransaction.create({ data: txn({ ruleId: theirs.rule.id }) }), "create txn, A's rule");
+    await foreignKey(db.bankTransaction.update({ where: { id: mine.txn.id }, data: { ruleId: theirs.rule.id } }), "update txn, A's rule");
+    await foreignKey(db.bankTransaction.create({ data: txn({ accountId: theirs.account.id }) }), "create txn, A's account");
+    await foreignKey(db.bankTransaction.update({ where: { id: mine.txn.id }, data: { accountId: theirs.account.id } }), "update txn, A's account");
+    // rule -> category, category -> group
+    await foreignKey(db.rule.create({ data: { ...biz, pattern: "X", categoryId: theirs.category.id } }), "create rule, A's category");
+    await foreignKey(db.rule.update({ where: { id: mine.rule.id }, data: { categoryId: theirs.category.id } }), "update rule, A's category");
+    await foreignKey(db.category.create({ data: { ...biz, name: next(), section: "OPEX", groupId: theirs.group.id } }), "create category, A's group");
+    await foreignKey(db.category.update({ where: { id: mine.category.id }, data: { groupId: theirs.group.id } }), "update category, A's group");
+    // account -> bank login, refund -> payment, settlement -> transaction
+    await foreignKey(db.bankAccount.create({ data: { ...biz, plaidItemId: theirs.item.id, plaidAccountId: next(), name: "X" } }), "create account, A's bank login");
+    await foreignKey(db.bankAccount.update({ where: { id: mine.account.id }, data: { plaidItemId: theirs.item.id } }), "update account, A's bank login");
+    await foreignKey(db.cloverRefund.create({ data: { ...biz, cloverId: next(), paymentId: theirs.payment.id, createdTime: at, saleTime: at, saleTimeSource: "SERVER", amountCents: 1, status: "SUCCESS", raw: {} } }), "create refund, A's payment");
+    await foreignKey(db.cloverRefund.update({ where: { id: mine.refund.id }, data: { paymentId: theirs.payment.id } }), "update refund, A's payment");
+    await foreignKey(db.settlement.create({ data: settlement(theirs.txn.id) }), "create settlement, A's transaction");
+    await foreignKey(db.settlement.update({ where: { id: own.id }, data: { bankTransactionId: theirs.txn.id } }), "update settlement, A's transaction");
+  }
+  // a parent can't be moved out from under what points at it, even by the plain client
+  await foreignKey(client.category.update({ where: { id: mine.category.id }, data: { businessId: a.id, name: "moved", groupId: null } }), "move a category a rule uses");
+  await foreignKey(client.categoryGroup.update({ where: { id: mine.group.id }, data: { businessId: a.id, name: "moved" } }), "move a group in use");
+  assert.equal(await snapshot(), before, "nothing changed");
+
+  // an empty parent id is not checked; the tenant's own ids are accepted
+  await dbB.bankTransaction.update({ where: { id: spare.id }, data: { categoryId: null, ruleId: null } });
+  await dbB.bankTransaction.update({ where: { id: spare.id }, data: { categoryId: mine.category.id, ruleId: mine.rule.id } });
+  await foreignKey(client.rule.delete({ where: { id: mine.rule.id } }), "delete a rule in use (it used to blank the row's ruleId)");
+
+  // moving an account takes its history along, but not while a row still points at the old tenant's category
+  const loginA = theirs.item.id;
+  await foreignKey(client.bankAccount.update({ where: { id: mine.account.id }, data: { businessId: a.id, plaidItemId: loginA } }), "move an account with classified rows");
+  await client.settlement.delete({ where: { id: own.id } });
+  await client.bankTransaction.updateMany({ where: { accountId: mine.account.id }, data: { categoryId: null, ruleId: null } });
+  await client.bankAccount.update({ where: { id: mine.account.id }, data: { businessId: a.id, plaidItemId: loginA } });
+  assert.deepEqual([...new Set((await client.bankTransaction.findMany({ where: { accountId: mine.account.id } })).map((r) => r.businessId))], [a.id]);
+
+  // Clover ids are unique per tenant, no longer across tenants
+  const again = (t: SeededTenant) => client.cloverPayment.create({ data: { businessId: t.id, cloverId: "fk-b", createdTime: at, saleTime: at, saleTimeSource: "SERVER", amountCents: 1, result: "SUCCESS", raw: {} } });
+  await again(a);
+  await rejected(client, "P2002", again(b), "the same id twice in one tenant");
+}
+
 async function main() {
   schemaCoverage();
 
@@ -272,16 +369,18 @@ async function main() {
     assert.deepEqual(await userDb(bea.id, client).plaidItems(), [], "B's item has no recorded owner, so it is nobody's");
     assert.equal(await userDb(bea.id, client).plaidItem(annItem.id), null);
 
+    // ============ case 2: the database refuses a row that points at another tenant's row
+    await tenantMatching(client, a, b, [dbA, dbB]);
+
     // ============ cases that need later steps
     for (const [n, what, step] of [
-      [2, "the database rejects another tenant's category or group on a row (a bare foreign id passes the client today)", "10, tenant-matching constraints"],
       [6, "one bank login split across two tenants: add, modify, remove, pending to posted", "15, sync resolves per account"],
       [8, "crons use each tenant's recipients and workbook, and one failure doesn't stop the others", "14, per-tenant reports and crons"],
     ] as const) console.log(`pending  case ${n}: ${what} [step ${step}]`);
   } finally {
     await h.close();
   }
-  console.log("ok  tenant client: schema coverage, refusals, cases 1, 3, 4, 7, user client (case 5: test:access)");
+  console.log("ok  tenant client: schema coverage, refusals, cases 1, 2, 3, 4, 7, user client (case 5: test:access)");
 }
 
 main().catch((e) => {
