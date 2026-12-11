@@ -9,9 +9,9 @@
 import "dotenv/config";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CloverApiError, CloverClient, type CloverObject } from "../src/lib/clover/client";
+import { CloverApiError, type CloverClient, type CloverObject } from "../src/lib/clover/client";
 import { findTimezoneFields, redact, shapeOf } from "../src/lib/clover/redact";
-import { shopOnlyWithoutDb } from "./lib/tenant-arg";
+import { probeClient } from "./lib/clover-probe-client";
 
 const DAY = 86_400_000;
 const WINDOW_DAYS = 30;
@@ -52,8 +52,8 @@ function section(items: CloverObject[] | undefined, expand: string | null, error
 const num = (v: unknown) => (typeof v === "number" ? v : null);
 
 async function main() {
-  shopOnlyWithoutDb("it uses the Clover credentials in env, which are the shop's");
-  const client = CloverClient.fromEnv();
+  const client = await probeClient();
+  if (!client) return;
   const now = Date.now();
   const since = now - WINDOW_DAYS * DAY;
   const filter = [`createdTime>=${since}`, `createdTime<=${now}`];

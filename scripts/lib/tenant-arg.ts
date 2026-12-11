@@ -37,8 +37,3 @@ export async function scriptTenant(client: Pick<PrismaClient, "business">, opts:
   announce(arg, tenant.name);
   return tenant;
 }
-
-/** The same for a script with no database at all (the Clover probes). */
-export function shopOnlyWithoutDb(why: string, argv: readonly string[] = process.argv.slice(2)): void {
-  announce(requireShopArg(argv, why));
-}

@@ -58,7 +58,7 @@ function staticScans() {
   ]);
   const missing = readdirSync("scripts")
     .filter((f) => f.endsWith(".ts") && !f.startsWith("test-") && !exempt.has(f))
-    .filter((f) => !/\b(scriptTenant|shopOnlyWithoutDb|parseTenantArg)\(/.test(readFileSync(join("scripts", f), "utf8")));
+    .filter((f) => !/\b(scriptTenant|probeClient|parseTenantArg)\(/.test(readFileSync(join("scripts", f), "utf8")));
   assert.deepEqual(missing, [], "these scripts take no --tenant");
 }
 

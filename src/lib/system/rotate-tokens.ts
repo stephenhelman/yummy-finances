@@ -1,7 +1,7 @@
 import { decryptDetailed, encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 
-// Re-encrypts every stored Plaid token with the CURRENT ENCRYPTION_KEY. Safe to run repeatedly.
+// Re-encrypts every stored secret (Plaid access tokens, connector credentials) with the CURRENT ENCRYPTION_KEY. Safe to run repeatedly.
 // Returns counts only. Plaintext tokens exist only in local variables here and are never logged.
 
 export type RotationCounts = { total: number; rotated: number; alreadyCurrent: number; failed: number };
@@ -74,3 +74,35 @@ export function prismaTokenStoreFor(client: PlaidItemClient): TokenStore {
 }
 
 export const prismaTokenStore: TokenStore = prismaTokenStoreFor(db);
+
+type ConnectorClient = { connector: Pick<typeof db.connector, "findMany" | "findUnique" | "updateMany"> };
+
+/** The same over Connector.credentialsEnc (`accessTokenEnc` is the store's name for the ciphertext). */
+export function prismaConnectorStoreFor(client: ConnectorClient): TokenStore {
+  return {
+    async list() {
+      const rows = await client.connector.findMany({ select: { id: true, credentialsEnc: true }, orderBy: { createdAt: "asc" } });
+      return rows.map((r) => ({ id: r.id, accessTokenEnc: r.credentialsEnc }));
+    },
+    async get(id) {
+      return (await client.connector.findUnique({ where: { id }, select: { credentialsEnc: true } }))?.credentialsEnc ?? null;
+    },
+    async replace(id, oldEnc, newEnc) {
+      const { count } = await client.connector.updateMany({ where: { id, credentialsEnc: oldEnc }, data: { credentialsEnc: newEnc } });
+      return count === 1;
+    },
+  };
+}
+
+export type AllRotationCounts = RotationCounts & { plaidItems: RotationCounts; connectors: RotationCounts };
+
+/** Both kinds of secret. The top-level numbers are the sums. */
+export async function rotateAll(stores: { plaidItems: TokenStore; connectors: TokenStore }): Promise<AllRotationCounts> {
+  const plaidItems = await rotateTokens(stores.plaidItems);
+  const connectors = await rotateTokens(stores.connectors);
+  const sum = (k: keyof RotationCounts) => plaidItems[k] + connectors[k];
+  return { total: sum("total"), rotated: sum("rotated"), alreadyCurrent: sum("alreadyCurrent"), failed: sum("failed"), plaidItems, connectors };
+}
+
+export const allStoresFor = (client: PlaidItemClient & ConnectorClient) => ({ plaidItems: prismaTokenStoreFor(client), connectors: prismaConnectorStoreFor(client) });
+export const rotateStoredSecrets = () => rotateAll(allStoresFor(db));

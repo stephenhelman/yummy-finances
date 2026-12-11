@@ -1,7 +1,7 @@
 import { readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { callAppsScript } from "@/lib/apps-script";
-import { CloverClient } from "@/lib/clover/client";
+import { cloverErrorCode, loadClover } from "@/lib/clover/credentials";
 import { decrypt, encrypt, hasPreviousKey, probeKey } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { getPlaid, plaidErrorSummary } from "@/lib/plaid";
@@ -44,14 +44,11 @@ export async function runPreflight(opts: { context: "cli" | "server"; env?: Node
   }
 
   // Database + tenants
-  let shopTz: string | null = null;
   let tenantId: string | null = null;
   if (has("DATABASE_URL")) {
     const dbChecks = await attempt("database: reachable", env, async () => {
       await db.$queryRaw`SELECT 1`;
       const tenants = await listTenants(db);
-      // the env Clover credentials are the shop's, so the Clover check below compares with the shop's zone
-      shopTz = tenants.find((t) => t.slug === SHOP_SLUG)?.timezone ?? null;
       tenantId = tenants.find((t) => t.slug === slug)?.id ?? null;
       const checks: Check[] = [{ name: "database: reachable", status: "pass", message: "query ok" }, tenantsCheck(tenants.map((t) => t.slug), slug)];
       return checks;
@@ -75,23 +72,10 @@ export async function runPreflight(opts: { context: "cli" | "server"; env?: Node
     }
   }
 
-  // Clover
-  if (has("CLOVER_MERCHANT_ID") && has("CLOVER_API_TOKEN")) {
-    out.push(
-      ...(await attempt("clover: merchant", env, async () => {
-        const client = CloverClient.fromEnv(env);
-        await client.getMerchant();
-        const props = await client.getMerchantProperties();
-        const checks: Check[] = [{ name: "clover: merchant", status: "pass", message: "token reaches /merchants/{mId}" }];
-        const cloverTz = typeof props.timezone === "string" ? props.timezone : null;
-        const expected = env.BUSINESS_TIMEZONE;
-        if (!cloverTz) checks.push({ name: "clover: timezone", status: "fail", message: "properties.timezone missing" });
-        else if (cloverTz !== expected) checks.push({ name: "clover: timezone", status: "fail", message: `Clover says ${cloverTz} but BUSINESS_TIMEZONE is ${expected ?? "unset"}` });
-        else if (shopTz && shopTz !== cloverTz) checks.push({ name: "clover: timezone", status: "fail", message: `Clover and BUSINESS_TIMEZONE say ${cloverTz} but the shop's Business row says ${shopTz}` });
-        else checks.push({ name: "clover: timezone", status: "pass", message: `${cloverTz} matches BUSINESS_TIMEZONE${shopTz ? " and the shop's Business row" : ""}` });
-        return checks;
-      })),
-    );
+  // Clover: the checked tenant's own connector (or the shop's env fallback)
+  if (has("DATABASE_URL") && tenantId) {
+    const id: string = tenantId;
+    out.push(...(await attempt("clover: merchant", env, () => cloverChecks(id, slug, env))));
   }
 
   // Plaid client for the configured environment (builds only; makes no Plaid call)
@@ -136,6 +120,37 @@ export async function runPreflight(opts: { context: "cli" | "server"; env?: Node
   }
 
   return out;
+}
+
+async function cloverChecks(businessId: string, slug: string, env: NodeJS.ProcessEnv): Promise<Check[]> {
+  const tenant = await db.business.findUniqueOrThrow({ where: { id: businessId }, select: { timezone: true } });
+  let clover: Awaited<ReturnType<typeof loadClover>>;
+  try {
+    clover = await loadClover(db, { id: businessId, slug }, { env });
+  } catch (e) {
+    if (cloverErrorCode(e) !== "UNREADABLE") throw e;
+    return [{ name: "clover: connector", status: "fail", message: (e as Error).message }];
+  }
+  if (!clover) return [{ name: "clover: connector", status: "info", message: `no POS connected for "${slug}"` }];
+
+  const checks: Check[] = [];
+  if (clover.source === "env") checks.push({ name: "clover: connector", status: "warn", message: "no Connector yet: using CLOVER_MERCHANT_ID / CLOVER_API_TOKEN (import them: DEPLOY.md)" });
+  else {
+    const row = await db.connector.findFirstOrThrow({ where: { businessId, type: "CLOVER" }, select: { credentialsEnc: true } });
+    checks.push(
+      probeKey(row.credentialsEnc) === "current"
+        ? { name: "clover: connector", status: "pass", message: "stored credentials decrypt with the current key" }
+        : { name: "clover: connector", status: "fail", message: "stored with the PREVIOUS key: run rotate-tokens" },
+    );
+  }
+  await clover.client.getMerchant();
+  const props = await clover.client.getMerchantProperties();
+  checks.push({ name: "clover: merchant", status: "pass", message: "token reaches /merchants/{mId}" });
+  const cloverTz = typeof props.timezone === "string" ? props.timezone : null;
+  if (!cloverTz) checks.push({ name: "clover: timezone", status: "fail", message: "properties.timezone missing" });
+  else if (cloverTz !== tenant.timezone) checks.push({ name: "clover: timezone", status: "fail", message: `Clover says ${cloverTz} but the "${slug}" Business row says ${tenant.timezone}` });
+  else checks.push({ name: "clover: timezone", status: "pass", message: `${cloverTz} matches the Business row` });
+  return checks;
 }
 
 /** Applied vs on-disk migrations: pending or failed migrations are failures. */

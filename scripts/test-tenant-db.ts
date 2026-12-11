@@ -146,7 +146,7 @@ async function main() {
   const storeA = prismaClassifyStore(as(dbA), a.id, "a");
   const storeB = prismaClassifyStore(as(dbB), b.id, "b");
 
-  const MODELS = ["auditLog", "bankAccount", "bankTransaction", "category", "categoryGroup", "cloverOrder", "cloverPayment", "cloverRefund", "cloverTender", "jobRun", "monthSnapshot", "rule", "settlement"] as const;
+  const MODELS = ["auditLog", "bankAccount", "bankTransaction", "category", "categoryGroup", "cloverOrder", "cloverPayment", "cloverRefund", "cloverTender", "connector", "jobRun", "monthSnapshot", "rule", "settlement"] as const;
   assert.deepEqual(MODELS.map((m) => m[0].toUpperCase() + m.slice(1)), Object.keys(SCOPED_MODELS).sort());
   /** Every row of a tenant, read without the client under test. */
   const everything = async (t: SeededTenant) => {

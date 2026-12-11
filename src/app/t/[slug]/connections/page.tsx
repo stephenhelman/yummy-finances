@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { requireTenant } from "@/lib/system/request-tenant";
 import { formatDateTime } from "@/lib/format";
+import { cloverSource } from "@/lib/clover/credentials";
 import { PlaidItemUnusableError, unlockItemToken } from "@/lib/plaid-item";
 import { resolvePlaidEnv } from "@/lib/plaid-config";
 import { RECONNECT_STATUSES } from "@/lib/plaid-health";
@@ -17,6 +18,12 @@ const STATUS: Record<string, { label: string; tone: "ok" | "warn" | "bad"; help:
   PENDING_EXPIRATION: { label: "Reconnect soon", tone: "warn", help: "Your bank's permission is about to expire. Reconnect to keep syncing." },
   ERROR: { label: "Problem", tone: "bad", help: "There's a problem on the bank's side. This usually clears up on its own." },
 };
+
+const CONNECTOR = {
+  OK: { label: "Connected", tone: "ok" },
+  ERROR: { label: "Problem", tone: "bad" },
+  UNCHECKED: { label: "Not checked", tone: "neutral" },
+} as const;
 
 export default async function ConnectionsPage({ params }: { params: Promise<{ slug: string }> }) {
   const { business, scope } = await requireTenant((await params).slug, "VIEWER");
@@ -36,6 +43,12 @@ export default async function ConnectionsPage({ params }: { params: Promise<{ sl
   // encrypted with another key. Say so plainly instead of failing.
   const otherEnvItems = envError ? [] : await scope.banks.listOtherEnvironments(env);
   const lastSync = await getLastSyncSummary(scope.db, business.id);
+  const pos = await cloverSource(scope.db, business);
+  // never the credentials: only what the card shows
+  const connector = await scope.db.connector.findFirst({
+    where: { businessId: business.id, type: "CLOVER" },
+    select: { externalName: true, status: true, lastCheckedAt: true, lastErrorCode: true },
+  });
 
   return (
     <>
@@ -47,7 +60,7 @@ export default async function ConnectionsPage({ params }: { params: Promise<{ sl
         {envError ? <p role="alert" className="alert alert-bad">{envError}</p> : null}
         {otherEnvItems.length ? (
           <p className="small muted">
-            Not used here: {otherEnvItems.map((o) => `${o.institutionName ?? "a bank"} (${o.environment})`).join(", ")} belongs to another Plaid environment.
+            Not used here, from another Plaid environment: {otherEnvItems.map((o) => `${o.institutionName ?? "a bank"} (${o.environment})`).join(", ")}.
           </p>
         ) : null}
         {envError ? null : items.length ? (
@@ -123,9 +136,24 @@ export default async function ConnectionsPage({ params }: { params: Promise<{ sl
         );
       })}
 
+      {pos ? (
+        <section className="card" aria-labelledby="pos-h">
+          <div className="card-title">
+            <h2 id="pos-h">Point of sale</h2>
+            {connector ? <span className={`badge badge-${CONNECTOR[connector.status].tone}`}>{CONNECTOR[connector.status].label}</span> : null}
+          </div>
+          <p>Clover{connector?.externalName ? ` · ${connector.externalName}` : ""}</p>
+          <p className="small muted">
+            {connector
+              ? `${connector.lastCheckedAt ? `Last checked ${formatDateTime(connector.lastCheckedAt, business.timezone)}` : "Not checked yet"}${connector.lastErrorCode ? ` · ${connector.lastErrorCode}` : ""}`
+              : "Set up in the server's settings."}
+          </p>
+        </section>
+      ) : null}
+
       <section className="card" aria-labelledby="sync-h">
         <h2 id="sync-h">Sync now</h2>
-        <p className="small muted">Pulls the latest transactions from every connected bank and this month&rsquo;s Clover sales (plus the two months before it).</p>
+        <p className="small muted">Pulls the latest transactions from every connected bank{pos ? <> and this month&rsquo;s Clover sales (plus the two months before it)</> : null}.</p>
         <SyncNowButton slug={business.slug} last={lastSync} />
       </section>
     </>

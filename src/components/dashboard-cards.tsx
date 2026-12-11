@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ConnectButton } from "@/app/t/[slug]/connections/connect-button";
+import type { ConnectorDb } from "@/lib/clover/credentials";
 import { bankNeedsAttention, checkClover, hasSales, type BankCardState, type BankSummary, type ReviewCardData } from "@/lib/dashboard";
 import { LOCAL_SALES_TAX_RATE_LABEL, formatDateTime, monthLabel, percent } from "@/lib/format";
 import { formatCents } from "@/lib/money";
@@ -17,8 +18,8 @@ export function CloverCardSkeleton() {
 }
 
 /** Streams in after the page: it makes a live call to Clover. */
-export async function CloverCard({ lastSyncedAt, timezone }: { lastSyncedAt: Date | null; timezone: string }) {
-  const clover = await checkClover();
+export async function CloverCard({ db, tenant, lastSyncedAt, timezone }: { db: ConnectorDb; tenant: { id: string; slug: string }; lastSyncedAt: Date | null; timezone: string }) {
+  const clover = await checkClover(db, tenant);
   return (
     <section className="card" aria-labelledby="clover-h">
       <div className="card-title">

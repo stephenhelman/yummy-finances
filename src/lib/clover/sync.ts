@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { linkCloverRefunds } from "@/lib/system/clover-refunds";
-import { CloverClient } from "@/lib/clover/client";
+import type { CloverClient } from "@/lib/clover/client";
 import {
   PAYMENT_COMPARE,
   REFUND_COMPARE,
@@ -69,7 +69,7 @@ export async function syncCloverMonth(db: Client, args: {
   businessId: string;
   timezone: string;
   month: string;
-  client?: CloverClient;
+  client: CloverClient; // from src/lib/clover/credentials.ts, for this tenant
   now?: Date;
   /** Most orders to fetch one by one per month (the list can't return old ones). Infinity for a backfill. */
   maxOrdersById?: number;
@@ -78,7 +78,7 @@ export async function syncCloverMonth(db: Client, args: {
 }): Promise<CloverSyncReport> {
   const { businessId, timezone, month } = args;
   const maxOrdersById = args.maxOrdersById ?? ORDERS_BY_ID_PER_MONTH;
-  const client = args.client ?? CloverClient.fromEnv();
+  const client = args.client;
   const now = args.now ?? new Date();
 
   const props = await client.getMerchantProperties();

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { claimLock, releaseLock } from "@/lib/system/job-lock";
 import { parseBackfill } from "@/lib/clover/backfill";
+import { cloverErrorCode, loadClover, recordCloverStatus } from "@/lib/clover/credentials";
 import { syncCloverMonth } from "@/lib/clover/sync";
 import { rejectUnlessCron } from "@/lib/cron";
 import { currentMonth } from "@/lib/dates";
@@ -21,7 +22,7 @@ export async function POST(request: Request) {
   if (denied) return denied;
 
   const body: unknown = await request.json().catch(() => null);
-  const job = await shopJob(); // the env Clover credentials are the shop's
+  const job = await shopJob();
   if (!job) return NextResponse.json({ ok: false, error: "No business row: run the seed first" }, { status: 409 });
   const { business, scope } = job;
 
@@ -33,7 +34,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: "already_running", message: "A Clover backfill is already running." }, { status: 409 });
   }
   try {
-    const report = await syncCloverMonth(scope.db, { businessId: business.id, timezone: business.timezone, month: plan.target, lookbackMonths: plan.lookbackMonths, maxOrdersById: ORDERS_BY_ID_PER_MONTH });
+    const clover = await loadClover(scope.db, business);
+    if (!clover) return NextResponse.json({ ok: true, complete: true, message: "no POS connected", months: [] });
+    const report = await syncCloverMonth(scope.db, { businessId: business.id, timezone: business.timezone, month: plan.target, lookbackMonths: plan.lookbackMonths, maxOrdersById: ORDERS_BY_ID_PER_MONTH, client: clover.client });
+    await recordCloverStatus(scope.db, business.id, null);
     const months = report.months.map((m) => ({
       month: m.month,
       payments: { fetched: m.payments.fetched, created: m.payments.created, updated: m.payments.updated },
@@ -46,6 +50,8 @@ export async function POST(request: Request) {
     // Messages from our own code are safe; never echo anything else (it could carry a URL or token)
     const message = e instanceof Error && /^Clover timezone /.test(e.message) ? e.message : "backfill failed";
     console.error("backfill-clover failed:", message);
+    const code = cloverErrorCode(e);
+    if (code) await recordCloverStatus(scope.db, business.id, code);
     return NextResponse.json({ ok: false, error: message }, { status: 500 });
   } finally {
     await releaseLock(business.id, JOB);

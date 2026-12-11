@@ -1,4 +1,5 @@
 import { CloverApiError, CloverClient } from "@/lib/clover/client";
+import { CloverCredentialsError, loadClover, type ConnectorDb } from "@/lib/clover/credentials";
 import { currentMonth, previousMonth } from "@/lib/dates";
 import { PlaidItemUnusableError, unlockItemToken } from "@/lib/plaid-item";
 import { resolvePlaidEnv } from "@/lib/plaid-config";
@@ -49,12 +50,14 @@ export async function loadBankCard(scope: TenantScope): Promise<BankCardState> {
 export type CloverCheck = { ok: true; name: string } | { ok: false; message: string };
 
 /** Lightweight GET /merchants/{mId}. Never throws; the message is safe to show. */
-export async function checkClover(): Promise<CloverCheck> {
+export async function checkClover(db: ConnectorDb, tenant: { id: string; slug: string }): Promise<CloverCheck> {
   let client: CloverClient;
   try {
-    client = CloverClient.fromEnv();
-  } catch {
-    return { ok: false, message: "Clover isn't set up yet." };
+    const clover = await loadClover(db, tenant);
+    if (!clover) return { ok: false, message: "Clover isn't set up yet." };
+    client = clover.client;
+  } catch (e) {
+    return { ok: false, message: e instanceof CloverCredentialsError ? e.message : "Clover isn't set up yet." };
   }
   try {
     const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 6000));

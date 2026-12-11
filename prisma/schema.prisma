@@ -15,6 +15,16 @@ datasource db {
 // - Money is Int cents. Bank amounts follow Plaid: positive = money OUT.
 // - Months are "YYYY-MM" strings in the business timezone.
 
+enum ConnectorType {
+  CLOVER
+}
+
+enum ConnectorStatus {
+  OK
+  ERROR // the last call was refused or the credentials can't be read; see lastErrorCode
+  UNCHECKED
+}
+
 enum PlaidItemStatus {
   OK
   LOGIN_REQUIRED // user must re-authenticate via Link update mode
@@ -205,6 +215,27 @@ model Business {
   cloverTenders  CloverTender[]
   cloverOrders   CloverOrder[]
   categoryGroups CategoryGroup[]
+  connectors     Connector[]
+}
+
+// A tenant's connection to an outside system (today: its POS). Banks are PlaidItem, which belongs to a person.
+model Connector {
+  id             String          @id @default(cuid())
+  businessId     String
+  business       Business        @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  type           ConnectorType
+  externalId     String // Clover: the merchant id
+  externalName   String? // Clover: the merchant's name as Clover last reported it
+  credentialsEnc String // versioned AES-GCM (src/lib/crypto.ts), like Plaid access tokens
+  status         ConnectorStatus @default(UNCHECKED)
+  lastCheckedAt  DateTime?
+  lastErrorCode  String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@unique([businessId, type])
+  @@unique([type, externalId]) // one merchant can't feed two tenants
+  @@unique([businessId, id])
 }
 
 model PlaidItem {

@@ -5,6 +5,7 @@
 // allowlisted endpoint for --target (default dev), and prints it first.
 import "dotenv/config";
 import { db } from "../src/lib/db";
+import { loadClover } from "../src/lib/clover/credentials";
 import { syncCloverMonth, LOOKBACK_MONTHS } from "../src/lib/clover/sync";
 import { checkGuard } from "../src/lib/predeploy-guard";
 import { monthBounds } from "../src/lib/dates";
@@ -19,13 +20,15 @@ async function main() {
   if (!g.ok) throw new Error(`REFUSED: ${g.reason}`);
   console.log(`Target ${g.target}, endpoint ${g.endpoint}; year ${year}`);
 
-  const business = await scriptTenant(db, { shopOnly: "it uses the Clover credentials in env, which are the shop's" });
+  const business = await scriptTenant(db);
   const tenant = systemScope(business.id).db;
+  const clover = await loadClover(tenant, business);
+  if (!clover) return console.log("No POS connected for this tenant. Nothing to sync.");
   const step = LOOKBACK_MONTHS + 1;
   const targets = Array.from({ length: Math.ceil(12 / step) }, (_, i) => `${year}-${String((i + 1) * step).padStart(2, "0")}`);
   const totals = { payments: 0, refunds: 0, orders: 0, created: 0 };
   for (const month of targets) {
-    const r = await syncCloverMonth(tenant, { businessId: business.id, timezone: business.timezone, month, maxOrdersById: Infinity });
+    const r = await syncCloverMonth(tenant, { businessId: business.id, timezone: business.timezone, month, maxOrdersById: Infinity, client: clover.client });
     for (const m of r.months) {
       totals.payments += m.payments.fetched; totals.refunds += m.refunds.fetched; totals.orders += m.orders?.fetched ?? 0;
       totals.created += m.payments.created + m.refunds.created + (m.orders?.created ?? 0);

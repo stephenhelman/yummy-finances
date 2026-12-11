@@ -110,6 +110,29 @@ async function main() {
         assert.deepEqual([await rows(shop.id), await rows(other.id)], before, `${role} ${slug}: reading a page wrote something`);
       }
     }
+    // ---- the POS parts of the pages: hidden with no connector, shown from the tenant's own
+    {
+      cookie = await createSessionToken("owner@example.test");
+      const POS = ["Point of sale", 'aria-label="Clover, checking connection"', 'id="clover-h"', "Net sales are sales minus refunds", "Clover sales"];
+      const pages = async (slug: string) => (await render("page", slug, {}, {})) + (await render("connections/page", slug, {}, {}));
+      const none = await pages("other-llc");
+      for (const mark of POS) assert.ok(!none.includes(mark), `no connector, but the pages show: ${mark}`);
+      assert.ok(!(await render("reports/page", "other-llc", {}, {})).includes("Sales tax in revenue"));
+
+      const secret = encrypt("their-clover-token");
+      await client.connector.create({ data: { businessId: other.id, type: "CLOVER", externalId: "THEIRMERCHANT", externalName: "Their Merchant", credentialsEnc: secret } });
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = (async () => new Response(JSON.stringify({ name: "Their Merchant" }))) as typeof fetch;
+      try {
+        const shown = await pages("other-llc");
+        for (const mark of ["Point of sale", "Their Merchant", 'id="clover-h"']) assert.ok(shown.includes(mark), `connector, but no ${mark}`);
+        for (const hidden of [secret, "their-clover-token", "THEIRMERCHANT"]) assert.ok(!shown.includes(hidden), "the page gives away credentials");
+        const shopPages = await pages("shop");
+        assert.ok(!shopPages.includes("Their Merchant") && !shopPages.includes("Point of sale"), "the shop shows another tenant's connector");
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+    }
     assert.deepEqual(errors, [], "errors logged while rendering");
 
     const business = (t: SeededTenant) => client.business.findUniqueOrThrow({ where: { id: t.id } });

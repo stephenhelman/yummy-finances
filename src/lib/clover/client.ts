@@ -64,19 +64,6 @@ export class CloverClient {
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   }
 
-  static fromEnv(env: Record<string, string | undefined> = process.env): CloverClient {
-    const need = (k: string) => {
-      const v = env[k];
-      if (!v) throw new Error(`${k} is not set`);
-      return v;
-    };
-    return new CloverClient({
-      baseUrl: env.CLOVER_API_BASE || "https://api.clover.com",
-      merchantId: need("CLOVER_MERCHANT_ID"),
-      token: need("CLOVER_API_TOKEN"),
-    });
-  }
-
   private url(path: string, query: Query): string {
     const u = new URL(`${this.base}/v3/merchants/${encodeURIComponent(this.merchantId)}${path}`);
     for (const [k, v] of Object.entries(query)) {

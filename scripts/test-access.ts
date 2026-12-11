@@ -77,6 +77,7 @@ const SURFACE: Record<string, Need> = {
   "api/admin/apply-rules/route.ts#POST": "cron",
   "api/admin/backfill-clover/route.ts#POST": "cron",
   "api/admin/bootstrap-tenants/route.ts#POST": "cron",
+  "api/admin/import-clover-connector/route.ts#POST": "cron",
   "api/admin/rotate-tokens/route.ts#POST": "cron",
   "api/cron/monthly-close/route.ts#GET": "cron",
   "api/cron/monthly-close/route.ts#POST": "cron",

@@ -387,6 +387,8 @@ How it works: while `ENCRYPTION_KEY_PREVIOUS` is set, the app reads a token with
 7. **Run the preflight again.** The rotation warnings are gone and `encryption: stored bank tokens` says **PASS** (every token decrypts with the current key). From now on a token that cannot be read with the current key is a **FAIL**.
 8. **Reset the Neon dev branch from prod** (see the next section). Dev's copies of the tokens are then encrypted with the new key, which dev does not have, so they are unreadable there. Dev keeps its own (old) key and must **not** be given the new one.
 
+The same call also rotates the Clover connector credentials; the response breaks the counts down as `plaidItems` and `connectors`.
+
 To rehearse the mechanics without changing anything: `npm run rehearse:rotation` rotates the tokens in the configured database inside a transaction that is always rolled back, and prints counts. (Run it against dev, never with a production URL on your laptop.)
 
 **Old copies.** The previous ciphertexts still exist in Neon's history and backups, and in any earlier copy of the database, and the old key still reads them. If the old key may have leaked, also rotate the bank access tokens at Plaid itself (Plaid's `/item/access_token/invalidate` issues a new token and kills the old one); this app does not do that for you yet.
@@ -409,3 +411,19 @@ To rehearse the mechanics without changing anything: `npm run rehearse:rotation`
 | `rotate-tokens` returns 500 `ENCRYPTION_KEY…` | A key variable is missing or not 32 bytes (the message names the variable, never its value) |
 | Status `LOGIN_REQUIRED` | Normal after a bank password change or expiry: use **Reconnect bank** |
 | Sync says "already running" | Another sync is in progress; a crashed run frees itself after 10 minutes |
+
+## Clover connector (milestone 3)
+
+Each tenant's Clover credentials are stored encrypted in the database. Until they are imported, the shop (only the shop) keeps using `CLOVER_MERCHANT_ID` and `CLOVER_API_TOKEN`, and preflight warns about it.
+
+1. Apply the migration first (`npm run db:deploy -- --target prod`), then deploy.
+2. Import, once, inside Vercel. It is safe to repeat and returns counts only:
+   ```bash
+   curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" https://<project>.vercel.app/api/admin/import-clover-connector | jq
+   ```
+   Expected: `{"ok":true,"created":1,"updated":0,"unchanged":0,"verified":1}`. `verified: 0` means the credentials were stored but Clover did not accept the check.
+3. Run preflight: `clover: connector`, `clover: merchant` and `clover: timezone` must pass.
+
+Until step 12 removes the fallback, changing the token in Vercel has no effect once the connector exists: run the import again.
+
+On dev: `npm run clover:import-connector -- --target dev`.

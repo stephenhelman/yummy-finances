@@ -128,8 +128,7 @@ async function main() {
   // --- config guards
   assert.throws(() => new CloverClient({ baseUrl: "http://api.clover.com", merchantId: "m", token: "t" }), /https/);
   assert.throws(() => new CloverClient({ baseUrl: "https://api.clover.com", merchantId: "m", token: "" }), /token/);
-  assert.throws(() => CloverClient.fromEnv({}), /CLOVER_MERCHANT_ID/);
-
+  
   // --- redaction
   {
     const sample = {

@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { BankCard, CloverCard, CloverCardSkeleton, ReportsCard, RevenueCard, ReviewCard, TaxNote } from "@/components/dashboard-cards";
 import { tenantPath } from "@/lib/paths";
 import { requireTenant } from "@/lib/system/request-tenant";
+import { cloverSource } from "@/lib/clover/credentials";
 import { loadDashboard, loadReviewCard } from "@/lib/dashboard";
 import { dayOfMonth, monthLabel } from "@/lib/format";
 import { getLastCloverSyncAt } from "@/lib/sync-now";
@@ -14,7 +15,7 @@ export default async function Dashboard({ params }: { params: Promise<{ slug: st
   const { business, scope } = await requireTenant((await params).slug, "VIEWER");
   const base = tenantPath(business.slug);
   const now = new Date();
-  const [d, cloverSyncedAt] = await Promise.all([loadDashboard(scope, business, now), getLastCloverSyncAt(scope.db, business.id)]);
+  const [d, cloverSyncedAt, pos] = await Promise.all([loadDashboard(scope, business, now), getLastCloverSyncAt(scope.db, business.id), cloverSource(scope.db, business)]);
   const review = await loadReviewCard(scope, business, d.currentMonth);
 
   const today = dayOfMonth(now, business.timezone);
@@ -25,25 +26,31 @@ export default async function Dashboard({ params }: { params: Promise<{ slug: st
       <h1>Dashboard</h1>
 
       <div className="grid-2">
-        <Suspense fallback={<CloverCardSkeleton />}>
-          <CloverCard lastSyncedAt={cloverSyncedAt} timezone={business.timezone} />
-        </Suspense>
+        {pos ? (
+          <Suspense fallback={<CloverCardSkeleton />}>
+            <CloverCard db={scope.db} tenant={business} lastSyncedAt={cloverSyncedAt} timezone={business.timezone} />
+          </Suspense>
+        ) : null}
         <BankCard slug={business.slug} bank={d.bank} timezone={business.timezone} />
       </div>
 
       <ReviewCard base={base} data={review} />
       <ReportsCard base={base} month={d.currentMonth} />
 
-      <TaxNote months={[d.current, d.previous]} />
+      {pos ? (
+        <>
+          <TaxNote months={[d.current, d.previous]} />
 
-      <div className="grid-2">
-        <RevenueCard title={`${curName} so far`} subtitle={`${curName} 1 to ${today}`} revenue={d.current} />
-        <RevenueCard title={monthLabel(d.previousMonth, true)} subtitle="Full month" revenue={d.previous} />
-      </div>
+          <div className="grid-2">
+            <RevenueCard title={`${curName} so far`} subtitle={`${curName} 1 to ${today}`} revenue={d.current} />
+            <RevenueCard title={monthLabel(d.previousMonth, true)} subtitle="Full month" revenue={d.previous} />
+          </div>
+        </>
+      ) : null}
 
       <section className="card" aria-labelledby="sync-h">
         <h2 id="sync-h">Sync now</h2>
-        <p className="small muted">Pulls the latest bank transactions and Clover sales.</p>
+        <p className="small muted">{pos ? "Pulls the latest bank transactions and Clover sales." : "Pulls the latest bank transactions."}</p>
         <SyncNowButton slug={business.slug} last={d.lastSync} />
       </section>
     </>

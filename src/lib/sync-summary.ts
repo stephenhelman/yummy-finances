@@ -51,6 +51,9 @@ export function summarizeSync(result: ManualSyncResult, at: Date, atLabel: strin
   if (!c.ok) {
     cloverOk = false;
     lines.push(`Clover: couldn't sync. ${c.error}`);
+  } else if (!c.report) {
+    cloverOk = false; // nothing was synced, so it doesn't count as a Clover sync; the run as a whole is still fine
+    lines.push("No POS connected.");
   } else {
     const months = c.report.months;
     const newPayments = months.reduce((a, m) => a + m.payments.created, 0);
@@ -64,5 +67,5 @@ export function summarizeSync(result: ManualSyncResult, at: Date, atLabel: strin
     );
   }
 
-  return { at: at.toISOString(), atLabel, ok: plaidOk && cloverOk, plaidOk, cloverOk, lines };
+  return { at: at.toISOString(), atLabel, ok: plaidOk && (cloverOk || (c.ok && !c.report)), plaidOk, cloverOk, lines };
 }

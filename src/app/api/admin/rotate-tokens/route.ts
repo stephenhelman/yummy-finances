@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { rejectUnlessCron } from "@/lib/cron";
 import { hasPreviousKey } from "@/lib/crypto";
-import { prismaTokenStore, rotateTokens } from "@/lib/system/rotate-tokens";
+import { rotateStoredSecrets } from "@/lib/system/rotate-tokens";
 
-// Re-encrypts every stored Plaid token with the current ENCRYPTION_KEY. Runs inside the deployed
+// Re-encrypts every stored Plaid token and connector credential with the current ENCRYPTION_KEY. Runs inside the deployed
 // environment so production keys never reach a laptop. Auth: `Authorization: Bearer $CRON_SECRET`.
 // Idempotent. Response: counts only (no ids, no tokens).
 export const maxDuration = 60;
@@ -13,7 +13,7 @@ export async function POST(request: Request) {
   if (denied) return denied;
   try {
     const previousKeySet = hasPreviousKey();
-    const counts = await rotateTokens(prismaTokenStore);
+    const counts = await rotateStoredSecrets();
     const ok = counts.failed === 0;
     return NextResponse.json({ ok, previousKeySet, ...counts }, { status: ok ? 200 : 422 });
   } catch (e) {

@@ -5,6 +5,7 @@ import { TrendChart } from "@/components/trend-chart";
 import { YearTableView } from "@/components/year-table";
 import { tenantPath } from "@/lib/paths";
 import { requireTenant } from "@/lib/system/request-tenant";
+import { cloverSource } from "@/lib/clover/credentials";
 import { currentMonth } from "@/lib/dates";
 import { monthLabel } from "@/lib/format";
 import { formatCents } from "@/lib/money";
@@ -34,6 +35,7 @@ export default async function YearPage({ params, searchParams }: { params: Promi
     );
   }
   const { table, chart, hasLastYear } = await loadYear(scope.db, business, year);
+  const pos = await cloverSource(scope.db, business);
   const c = table.cash;
   const last = table.columns.at(-1);
 
@@ -64,7 +66,7 @@ export default async function YearPage({ params, searchParams }: { params: Promi
         <h2 id="trend-h">Trend</h2>
         <TrendChart labels={chart.labels} series={chart.series} title={`${year} net sales, total expenses and net income by month`} />
         <p className="small muted">
-          {hasLastYear ? `The dotted line is ${Number(year) - 1} net sales, from Clover.` : `No ${Number(year) - 1} Clover sales are stored, so there is no year-over-year line.`} Expenses are not compared with last year yet: {Number(year) - 1} hasn&rsquo;t been reviewed.
+          {pos ? (hasLastYear ? `The dotted line is ${Number(year) - 1} net sales, from Clover.` : `No ${Number(year) - 1} Clover sales are stored, so there is no year-over-year line.`) : null} Expenses are not compared with last year yet: {Number(year) - 1} hasn&rsquo;t been reviewed.
         </p>
       </section>
 
@@ -78,7 +80,7 @@ export default async function YearPage({ params, searchParams }: { params: Promi
           <li>Owner draws {formatCents(c.ownerDrawsCents)}, owner contributions {formatCents(c.ownerContributionsCents)} (net {formatCents(c.ownerDrawsCents - c.ownerContributionsCents)} taken out).</li>
           <li>Tips: {formatCents(c.tipsCents)} collected and passed through to staff (not revenue, not an expense).</li>
           {c.loanPaymentsCents ? <li>Loan payments: {formatCents(c.loanPaymentsCents)}. Interest portion is deductible; the accountant needs the loan statement.</li> : null}
-          <li>Cash: {formatCents(c.cashDepositedCents)} deposited vs {formatCents(c.cashCollectedCents)} cash collected in Clover.</li>
+          {pos ? <li>Cash: {formatCents(c.cashDepositedCents)} deposited vs {formatCents(c.cashCollectedCents)} cash collected in Clover.</li> : null}
         </ul>
       </section>
 

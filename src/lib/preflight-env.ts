@@ -20,7 +20,7 @@ export const REQUIRED_VARS = [
   "PLAID_ENV",
   "CLOVER_MERCHANT_ID",
   "CLOVER_API_TOKEN",
-  "BUSINESS_TIMEZONE", // preflight cross-checks it against Clover and the Business row
+  "BUSINESS_TIMEZONE",
 ] as const;
 
 /** Only needed on a developer machine (migrations and seeding). Vercel does not need them. */

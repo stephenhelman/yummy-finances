@@ -21,6 +21,7 @@ export const SCOPED_MODELS: Readonly<Record<string, readonly string[]>> = {
   CloverPayment: ["business", "refunds"],
   CloverRefund: ["business", "payment"],
   CloverTender: ["business"],
+  Connector: ["business"],
   JobRun: ["business"],
   MonthSnapshot: ["business"],
   Rule: ["business", "category", "transactions"],
@@ -29,7 +30,7 @@ export const SCOPED_MODELS: Readonly<Record<string, readonly string[]>> = {
 
 export type TenantDb = Pick<
   PrismaClient,
-  "auditLog" | "bankAccount" | "bankTransaction" | "category" | "categoryGroup" | "cloverOrder" | "cloverPayment" | "cloverRefund" | "cloverTender" | "jobRun" | "monthSnapshot" | "rule" | "settlement" | "$transaction"
+  "auditLog" | "bankAccount" | "bankTransaction" | "category" | "categoryGroup" | "cloverOrder" | "cloverPayment" | "cloverRefund" | "cloverTender" | "connector" | "jobRun" | "monthSnapshot" | "rule" | "settlement" | "$transaction"
 >;
 
 /** Models that have a businessId and are deliberately NOT here, and why. */

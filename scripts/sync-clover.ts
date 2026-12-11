@@ -3,6 +3,7 @@
 // named by DATABASE_URL and prints counts. Read-only against Clover; writes Clover* tables only.
 import "dotenv/config";
 import { db } from "../src/lib/db";
+import { loadClover } from "../src/lib/clover/credentials";
 import { syncCloverMonth } from "../src/lib/clover/sync";
 import { monthBounds } from "../src/lib/dates";
 import { systemScope } from "../src/lib/system/scope";
@@ -13,9 +14,11 @@ async function main() {
   if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("Usage: npm run sync:clover -- --month=YYYY-MM");
   console.log(`DB host: ${new URL(process.env.DATABASE_URL ?? "").host}`);
 
-  const business = await scriptTenant(db, { shopOnly: "it uses the Clover credentials in env, which are the shop's" });
+  const business = await scriptTenant(db);
   const tenant = systemScope(business.id).db;
-  const report = await syncCloverMonth(tenant, { businessId: business.id, timezone: business.timezone, month });
+  const clover = await loadClover(tenant, business);
+  if (!clover) return console.log("No POS connected for this tenant. Nothing to sync.");
+  const report = await syncCloverMonth(tenant, { businessId: business.id, timezone: business.timezone, month, client: clover.client });
   console.log(`\nSync target ${report.month} (${report.timezone}), tenders: ${report.tenders}`);
   for (const m of report.months) {
     const p = m.payments, r = m.refunds;
