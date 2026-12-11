@@ -37,6 +37,7 @@ export type Query = Record<string, string | number | readonly string[] | undefin
 const RETRYABLE = new Set([429, 502, 503, 504]);
 const MAX_PAGE_SIZE = 1000;
 const MAX_BACKOFF_MS = 30_000;
+const REQUEST_TIMEOUT_MS = 30_000;
 
 export class CloverClient {
   private readonly base: string;
@@ -78,14 +79,22 @@ export class CloverClient {
   async get<T = unknown>(path: string, query: Query = {}): Promise<T> {
     const url = this.url(path, query);
     for (let attempt = 0; ; attempt++) {
-      const res = await this.fetchImpl(url, {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${this.token}`,
-          Accept: "application/json",
-          "User-Agent": this.userAgent,
-        },
-      });
+      let res: Response;
+      try {
+        res = await this.fetchImpl(url, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${this.token}`,
+            Accept: "application/json",
+            "User-Agent": this.userAgent,
+          },
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+      } catch (e) {
+        // status 0: nothing came back. The cause's message can carry the URL, so only its kind is kept.
+        const timedOut = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+        throw new CloverApiError(`Clover GET ${path} failed: ${timedOut ? "timed out" : "network error"}`, 0, path);
+      }
       if (res.ok) return (await res.json()) as T;
 
       if (RETRYABLE.has(res.status) && attempt < this.maxRetries) {

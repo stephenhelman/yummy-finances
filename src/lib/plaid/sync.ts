@@ -1,3 +1,4 @@
+import { claimAppLock, releaseAppLock } from "@/lib/system/app-lock";
 import { currentMonth } from "@/lib/dates";
 import type { TenantScope } from "@/lib/system/scope";
 import { checkItemHealth, getPlaid, plaidErrorSummary, refreshAccounts } from "@/lib/plaid";
@@ -382,11 +383,26 @@ export type ItemSyncResult =
   | { outcome: "not_ready"; itemStatus: string }
   | ({ outcome: "synced"; itemStatus: string } & Extract<SyncOutcome, { status: "synced" }>);
 
+const ITEM_LOCK_STALE = "10 minutes";
+
+/** One sync per bank login at a time, whoever asks (a person, the monthly job, a script). */
+export async function syncPlaidItem(scope: TenantScope, itemId: string, now = new Date()): Promise<ItemSyncResult> {
+  const key = `plaid-item:${itemId}`;
+  // only a lock on this tenant's own bank: a foreign id must not be able to block anyone
+  if (!(await scope.banks.find(itemId))) throw new Error("That bank connection was not found");
+  if (!(await claimAppLock(key, ITEM_LOCK_STALE))) throw new Error("This bank is already being synced. Try again in a minute.");
+  try {
+    return await syncLockedItem(scope, itemId, now);
+  } finally {
+    await releaseAppLock(key);
+  }
+}
+
 /**
  * Syncs one Plaid Item. Health is checked first: LOGIN_REQUIRED/ERROR skip the sync. A consent that
  * is merely expiring soon (PENDING_EXPIRATION) still works, so it does not block syncing.
  */
-export async function syncPlaidItem(scope: TenantScope, itemId: string, now = new Date()): Promise<ItemSyncResult> {
+async function syncLockedItem(scope: TenantScope, itemId: string, now: Date): Promise<ItemSyncResult> {
   let health;
   try {
     health = await checkItemHealth(scope, itemId, now);

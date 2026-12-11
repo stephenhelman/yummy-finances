@@ -40,13 +40,18 @@ export async function loadClover(db: ConnectorDb, tenant: TenantRef, opts: { env
 /** A code for Connector.lastErrorCode when `error` says something about the connection itself, else null. */
 export function cloverErrorCode(error: unknown): string | null {
   if (error instanceof CloverCredentialsError) return "UNREADABLE";
-  return error instanceof CloverApiError ? `HTTP_${error.status}` : null;
+  if (!(error instanceof CloverApiError)) return null;
+  return error.status ? `HTTP_${error.status}` : "UNREACHABLE";
 }
 
-/** Records how the last call went. Does nothing while the tenant has no row. Needs a client that may write. */
+/** Only Clover turning the token down, or a token we can't read, says the connection itself is broken. */
+const BROKEN = new Set(["HTTP_401", "HTTP_403", "UNREADABLE"]);
+
+/**
+ * Records how the last call went. A timeout or a server error is noted in lastErrorCode and leaves the status as it was: a
+ * Clover blip must not fail preflight. Does nothing while the tenant has no row. Needs a client that may write.
+ */
 export async function recordCloverStatus(db: ConnectorDb, businessId: string, errorCode: string | null, now = new Date()): Promise<void> {
-  await db.connector.updateMany({
-    where: { businessId, type: "CLOVER" },
-    data: { status: errorCode ? "ERROR" : "OK", lastErrorCode: errorCode, lastCheckedAt: now },
-  });
+  const status = errorCode === null ? ("OK" as const) : BROKEN.has(errorCode) ? ("ERROR" as const) : undefined;
+  await db.connector.updateMany({ where: { businessId, type: "CLOVER" }, data: { status, lastErrorCode: errorCode, lastCheckedAt: now } });
 }

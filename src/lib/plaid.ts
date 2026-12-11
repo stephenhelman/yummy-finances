@@ -5,7 +5,7 @@ import { buildLinkTokenRequest } from "@/lib/plaid-link";
 import { parseRedirectUri, resolvePlaidEnv, type PlaidEnvName } from "@/lib/plaid-config";
 import { PlaidItemUnusableError, unlockItemToken } from "@/lib/plaid-item";
 import { classifyErrorCode, classifyItem, defaultIncluded, type ItemHealth } from "@/lib/plaid-health";
-import { claimLock, releaseLock } from "@/lib/system/job-lock";
+import { claimAppLock, releaseAppLock } from "@/lib/system/app-lock";
 import type { TenantScope } from "@/lib/system/scope";
 import {
   PlaidConnectInProgressError,
@@ -44,17 +44,18 @@ export function plaidErrorSummary(e: unknown): string {
   return e instanceof Error ? e.message : "unknown error";
 }
 
-const LINK_JOB = "plaid-link"; // a Link session is open (from link token to exchange or exit)
-const EXCHANGE_JOB = "plaid-exchange"; // a public token is being exchanged and stored
-const LINK_STALE = "10 minutes";
-const EXCHANGE_STALE = "2 minutes";
+// Both locks belong to the PERSON doing the connecting, not to a tenant. `holder` is their user id; without one (a script,
+// the local login bypass) the tenant stands in.
+export const lockHolder = (userId: string | null | undefined, businessId: string) => userId ?? `tenant:${businessId}`;
+const LINK_STALE = "10 minutes"; // a Link session is open (from link token to exchange or exit)
+const EXCHANGE_STALE = "2 minutes"; // a public token is being exchanged and stored
 
-const linkLock = (businessId: string) => ({ claim: () => claimLock(businessId, LINK_JOB, LINK_STALE), release: () => releaseLock(businessId, LINK_JOB) });
-const exchangeLock = (businessId: string) => ({ claim: () => claimLock(businessId, EXCHANGE_JOB, EXCHANGE_STALE), release: () => releaseLock(businessId, EXCHANGE_JOB) });
+const linkKey = (holder: string) => `plaid-link:${holder}`;
+const exchangeLock = (holder: string) => ({ claim: () => claimAppLock(`plaid-exchange:${holder}`, EXCHANGE_STALE), release: () => releaseAppLock(`plaid-exchange:${holder}`) });
 
 /** Link was closed without connecting: free the slot so the next attempt isn't refused. */
-export async function abandonLink(businessId: string): Promise<void> {
-  await releaseLock(businessId, LINK_JOB);
+export async function abandonLink(holder: string): Promise<void> {
+  await releaseAppLock(linkKey(holder));
 }
 
 /**
@@ -62,15 +63,16 @@ export async function abandonLink(businessId: string): Promise<void> {
  * which also stops a double click from opening two sessions. Duplicate banks can't be known until
  * the user picks one in Link, so that check happens at exchange.
  */
-export async function createLinkToken(scope: TenantScope): Promise<string> {
+export async function createLinkToken(scope: TenantScope, userId: string | null = null): Promise<string> {
   const { businessId } = scope;
   const { client } = getPlaid();
-  if (!(await linkLock(businessId).claim())) throw new PlaidConnectInProgressError();
+  const holder = lockHolder(userId, businessId);
+  if (!(await claimAppLock(linkKey(holder), LINK_STALE))) throw new PlaidConnectInProgressError();
   try {
     const res = await client.linkTokenCreate(buildLinkTokenRequest({ userId: businessId, redirectUri: parseRedirectUri() }));
     return res.data.link_token;
   } catch (e) {
-    await linkLock(businessId).release();
+    await releaseAppLock(linkKey(holder));
     throw e;
   }
 }
@@ -87,7 +89,7 @@ export async function connectItem(scope: TenantScope, args: { publicToken: strin
   const { businessId } = scope;
   const { client, env } = getPlaid();
 
-  const result = await runExclusive(exchangeLock(businessId), async () => {
+  const result = await runExclusive(exchangeLock(lockHolder(ownerUserId, businessId)), async () => {
     // Items from before multi-bank have no institutionId yet; learn it so they count as connected.
     for (const legacy of (await scope.banks.list(env)).filter((i) => !i.institutionId)) {
       await checkItemHealth(scope, legacy.id).catch(() => undefined);
@@ -131,7 +133,7 @@ export async function connectItem(scope: TenantScope, args: { publicToken: strin
     };
     return connectWith(deps, publicToken, hintInstitutionId);
   });
-  await abandonLink(businessId); // the Link session ended with this exchange (success or refusal)
+  await abandonLink(lockHolder(ownerUserId, businessId)); // the Link session ended with this exchange (success or refusal)
   return result;
 }
 

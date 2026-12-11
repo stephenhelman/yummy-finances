@@ -29,6 +29,7 @@ async function assertMayMail(tenant: MailTenant, opts?: AppsScriptOptions): Prom
 /** Writes the tenant's workbook (and emails the PDF, unless noEmail). A test goes to "<workbook> TEST". */
 export async function mailReport(tenant: MailTenant, payload: MonthlyReportPayload, opts?: AppsScriptOptions): Promise<void> {
   await assertMayMail(tenant, opts);
+  if (!payload.noEmail && !payload.recipients.length) throw new MailRefused(payload.test ? "This business has no owner to send the test to." : "This business has no report recipients set.");
   const name = tenant.workbookName?.trim();
   if (!name && tenant.slug !== SHOP_SLUG) throw new MailRefused(`"${tenant.slug}" has no report workbook name.`);
   // the shop without one: the script's own default

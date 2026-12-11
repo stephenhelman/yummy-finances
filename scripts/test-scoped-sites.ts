@@ -214,12 +214,12 @@ async function main() {
 
     // ---- month locking
     const { prismaCloseDeps } = await import("../src/lib/report/close-store");
-    const deps = prismaCloseDeps(shopScope.db, await business(shop), "owner@example.test");
+    const deps = prismaCloseDeps(shopScope, await business(shop), "owner@example.test");
     assert.equal((await deps.lock(MONTH, await deps.liveReport(MONTH), "hash")).created, true);
     await deps.recordSent(MONTH, new Date());
     await deps.audit("report.test", { month: MONTH });
     await untouched("month locking");
-    await assert.rejects(prismaCloseDeps(reader.db, await business(shop), "viewer").lock("2026-02", await deps.liveReport("2026-02"), "h"), /read-only/);
+    await assert.rejects(prismaCloseDeps(reader, await business(shop), "viewer").lock("2026-02", await deps.liveReport("2026-02"), "h"), /read-only/);
 
     // ---- settings: only the tenant's own row, only OWNER or ADMIN, audited when it changes
     await assert.rejects(reader.settings.setSalesTaxInRevenue(true, "viewer"), /read-only/);

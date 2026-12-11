@@ -22,7 +22,7 @@ export default async function LockPage({ params }: { params: Promise<{ slug: str
 
   const { report, status, emailSentAt } = await loadReport(scope.db, business, month);
   const elig = lockEligibility(month, new Date(), business.timezone);
-  const recipients = [business.ownerEmail, business.ccEmail].filter(Boolean).join(", ");
+  const recipients = business.reportRecipients.join(", ") || "nobody yet (no report recipients are set)";
   const unreviewed = unreviewedCount(report);
 
   return (

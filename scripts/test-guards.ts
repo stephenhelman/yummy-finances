@@ -9,6 +9,7 @@ import { ESLint } from "eslint";
 
 /** Raw SQL in the app: file -> why. */
 const RAW_SQL_APP: Record<string, string> = {
+  "src/lib/system/app-lock.ts": "locks on bank logins and people: one atomic upsert, no tenant data",
   "src/lib/system/job-lock.ts": "job locks: one atomic upsert, filtered by the businessId it is given",
   "src/lib/system/clover-refunds.ts": "refund linking: UPDATE ... FROM, filtered by the businessId it is given",
   "src/lib/system/preflight.ts": "reads no tenant data: SELECT 1, and Prisma's own migrations table",
@@ -68,7 +69,7 @@ async function main() {
     assert.ok(await fires(raw(from), at), `${at} importing ${from}`);
   }
   assert.ok(!(await fires(raw("@/lib/db"), "src/lib/system/new.ts")), "the system folder may");
-  for (const [name, mod] of [["systemScope", "scope"], ["tenantScope", "scope"], ["tenantDb", "tenant-db"], ["tenantBanks", "tenant-banks"], ["tenantSettings", "tenant-settings"], ["shopJob", "jobs-context"]]) {
+  for (const [name, mod] of [["systemScope", "scope"], ["tenantScope", "scope"], ["tenantDb", "tenant-db"], ["tenantBanks", "tenant-banks"], ["tenantSettings", "tenant-settings"], ["tenantMembers", "tenant-members"], ["shopJob", "jobs-context"]]) {
     assert.ok(await fires(`import { ${name} } from "@/lib/system/${mod}";\nexport const x = ${name};\n`, "src/app/t/[slug]/page.tsx"), `a page building its own scope with ${name}`);
   }
   assert.ok(!(await fires('import type { TenantDb } from "@/lib/system/tenant-db";\nexport type X = TenantDb;\n', "src/app/t/[slug]/page.tsx")), "types are fine");

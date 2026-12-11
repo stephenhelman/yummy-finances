@@ -20,27 +20,30 @@ export type ManualSyncResult = {
 
 /** Plaid transactions for every connected bank, then Clover for the current month plus its two-month lookback. Failures are independent. */
 export async function runManualSync(scope: TenantScope, business: { id: string; timezone: string }): Promise<ManualSyncResult> {
-  const out: ManualSyncResult = { plaid: { ok: false, error: "not run" }, clover: { ok: false, error: "not run" } };
-
+  let plaid: ManualSyncResult["plaid"];
   try {
     const { env } = getPlaid();
     const items = await scope.banks.list(env);
-    out.plaid = { ok: true, banks: await syncBanks(items, (id) => syncPlaidItem(scope, id), plaidErrorSummary) };
+    plaid = { ok: true, banks: await syncBanks(items, (id) => syncPlaidItem(scope, id), plaidErrorSummary) };
   } catch (e) {
-    out.plaid = { ok: false, error: plaidErrorSummary(e) }; // message only: never the SDK error object
+    plaid = { ok: false, error: plaidErrorSummary(e) }; // message only: never the SDK error object
   }
+  return { plaid, clover: await syncTenantClover(scope, business) };
+}
 
+/** The Clover half alone (the monthly job syncs banks once for everyone first). Never throws. */
+export async function syncTenantClover(scope: TenantScope, business: { id: string; timezone: string }): Promise<ManualSyncResult["clover"]> {
   try {
     const month = currentMonth(new Date(), business.timezone);
     const clover = await loadClover(scope.db, business);
-    out.clover = { ok: true, report: clover ? await syncCloverMonth(scope.db, { businessId: business.id, timezone: business.timezone, month, client: clover }) : null };
+    const report = clover ? await syncCloverMonth(scope.db, { businessId: business.id, timezone: business.timezone, month, client: clover }) : null;
     if (clover) await recordCloverStatus(scope.db, business.id, null);
+    return { ok: true, report };
   } catch (e) {
     const code = cloverErrorCode(e);
     if (code) await recordCloverStatus(scope.db, business.id, code);
-    out.clover = { ok: false, error: e instanceof Error ? e.message : "Clover sync failed" };
+    return { ok: false, error: e instanceof Error ? e.message : "Clover sync failed" };
   }
-  return out;
 }
 
 const RESULT_ACTION = "sync_result";

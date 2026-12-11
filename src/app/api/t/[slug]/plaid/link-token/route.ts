@@ -1,16 +1,16 @@
 import { NextResponse } from "next/server";
 import { requireTenantApi } from "@/lib/system/request-tenant";
-import { PlaidConnectInProgressError, abandonLink, createLinkToken, plaidErrorSummary } from "@/lib/plaid";
+import { PlaidConnectInProgressError, abandonLink, createLinkToken, lockHolder, plaidErrorSummary } from "@/lib/plaid";
 import { isRedirectUriProblem } from "@/lib/plaid-link";
 import { isSameOrigin } from "@/lib/request";
 
 export async function POST(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const access = await requireTenantApi((await params).slug, "ADMIN");
   if (access instanceof Response) return access;
-  const { scope } = access;
+  const { scope, member } = access;
   if (!isSameOrigin(request)) return NextResponse.json({ error: "bad_origin" }, { status: 403 });
   try {
-    return NextResponse.json({ link_token: await createLinkToken(scope) });
+    return NextResponse.json({ link_token: await createLinkToken(scope, member.userId) });
   } catch (e) {
     if (e instanceof PlaidConnectInProgressError) return NextResponse.json({ error: "connect_in_progress" }, { status: 409 });
     const summary = plaidErrorSummary(e);
@@ -24,8 +24,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
 export async function DELETE(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const access = await requireTenantApi((await params).slug, "ADMIN");
   if (access instanceof Response) return access;
-  const { business } = access;
+  const { business, member } = access;
   if (!isSameOrigin(request)) return NextResponse.json({ error: "bad_origin" }, { status: 403 });
-  await abandonLink(business.id);
+  await abandonLink(lockHolder(member.userId, business.id));
   return NextResponse.json({ ok: true });
 }

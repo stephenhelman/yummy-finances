@@ -147,8 +147,8 @@ async function main() {
   const bad = await sendTest(w.deps, "2026-09");
   assert.ok(!bad.ok && /didn't send/.test(bad.message));
   // the payload itself: owner only, flagged test
-  const p = buildTestPayload(mkReport(0), { name: "Yummy", ownerEmail: "owner@x.com", ccEmail: "cc@x.com" }, "2026-09");
-  assert.deepEqual(p.recipients, ["owner@x.com"], "a test goes to the owner only, never the cc");
+  const p = buildTestPayload(mkReport(0), { name: "Yummy" }, "2026-09", ["owner@x.com"]);
+  assert.deepEqual(p.recipients, ["owner@x.com"], "a test goes to the owners it is given, never the report recipients");
   assert.equal(p.test, true);
   assert.deepEqual([p.year, p.month], [2026, 9]);
 }

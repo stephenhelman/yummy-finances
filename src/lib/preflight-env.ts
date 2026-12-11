@@ -22,7 +22,7 @@ export const REQUIRED_VARS = [
 ] as const;
 
 /** Only needed on a developer machine (migrations and seeding). Vercel does not need them. */
-export const CLI_ONLY_VARS = ["DIRECT_URL", "OWNER_EMAIL"] as const;
+export const CLI_ONLY_VARS = ["DIRECT_URL"] as const;
 
 /** Values that must never appear in output or error text. */
 export const SECRET_VARS = [

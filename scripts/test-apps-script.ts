@@ -46,7 +46,7 @@ async function main() {
   await assert.rejects(() => callAppsScript({ type: "ping" }, { env: { APPS_SCRIPT_URL: "u" }, fetchImpl: r.fetchImpl }), /APPS_SCRIPT_SECRET/);
 
   // mapper
-  const biz = { name: "Yummy", ownerEmail: "o@x.com", ccEmail: "o@x.com", slug: "shop", type: "BUSINESS" as const, workbookName: "Yummy Finances" as string | null };
+  const biz = { name: "Yummy", reportRecipients: ["o@x.com", "o@x.com"], slug: "shop", type: "BUSINESS" as const, workbookName: "Yummy Finances" as string | null };
   const mkLine = (key: string, label: string, cents: number) => ({ key, label, cents });
   const report = {
     label: "2026-09", salesTaxInRevenue: false,

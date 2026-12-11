@@ -57,12 +57,12 @@ const by = (cs: ReturnType<typeof checkEnvVars>, name: string) => cs.find((c) =>
   const all = JSON.stringify(checkEnvVars(full(), "cli"));
   for (const v of Object.values(full())) if (v && v.length > 8 && !["sandbox"].includes(v)) assert.ok(!all.includes(v), "value leaked");
   // Vercel never needs the direct DB URL or the seed-time owner email; a developer machine does.
-  const serverEnv = full({ DIRECT_URL: undefined, OWNER_EMAIL: undefined });
+  const serverEnv = full({ DIRECT_URL: undefined });
   assert.equal(by(checkEnvVars(serverEnv, "server"), "env: required variables").status, "pass");
   const cliMissing = by(checkEnvVars(serverEnv, "cli"), "env: required variables");
   assert.equal(cliMissing.status, "fail");
-  assert.match(cliMissing.message, /DIRECT_URL.*OWNER_EMAIL/);
-  assert.deepEqual([...CLI_ONLY_VARS], ["DIRECT_URL", "OWNER_EMAIL"]);
+  assert.match(cliMissing.message, /DIRECT_URL/);
+  assert.deepEqual([...CLI_ONLY_VARS], ["DIRECT_URL"]);
   assert.equal((REQUIRED_VARS as readonly string[]).includes("DIRECT_URL"), false);
 }
 

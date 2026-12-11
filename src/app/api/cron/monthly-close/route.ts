@@ -1,25 +1,22 @@
 import { NextResponse } from "next/server";
 import { rejectUnlessCron } from "@/lib/cron";
-import { classificationIsReady } from "@/lib/review/gate";
-import { autoSendEnabled, monthlyClose } from "@/lib/report/cron-jobs";
-import { closeCronDeps } from "@/lib/report/cron-store";
-import { shopJob } from "@/lib/system/jobs-context";
+import { dryRunCron, runCron } from "@/lib/system/cron-run";
 
-// 5th of the month: sync -> lock -> send last month's report. OFF unless REPORTS_AUTO_SEND=true. It never locks a month that has
-// unreviewed transactions or a bank needing attention: it emails a notice saying why instead. Idempotent per month (JobRun).
-// Auth: `Authorization: Bearer $CRON_SECRET` (what Vercel Cron sends). Counts only in the response.
+// 5th of the month (and the 6th and 7th, for whoever didn't fit): sync, lock and send last month's report to each business's
+// recipients. It never locks a month with unreviewed transactions or a bank needing attention: it emails why instead.
+// Needs REPORTS_AUTO_SEND=true AND the business's autoSend (src/lib/system/cron-run.ts). Idempotent per business and month.
+// `?dryRun=1` says what it would do and does nothing. `?retry=1` runs failed or blocked months again.
+// Auth: `Authorization: Bearer $CRON_SECRET` (what Vercel Cron sends). No addresses in the response.
 export const maxDuration = 300;
 
 async function handle(request: Request) {
   const denied = rejectUnlessCron(request);
   if (denied) return denied;
-  if (!autoSendEnabled()) return NextResponse.json({ ok: true, status: "disabled" });
-  const job = await shopJob();
-  if (!job) return NextResponse.json({ ok: false, error: "No business row" }, { status: 409 });
-  const { business, scope } = job;
-  if (!(await classificationIsReady(scope.db, business.id))) return NextResponse.json({ ok: true, status: "skipped_not_categorized" });
+  const query = new URL(request.url).searchParams;
   try {
-    return NextResponse.json({ ok: true, ...(await monthlyClose(closeCronDeps(scope, business))) });
+    if (query.get("dryRun") === "1") return NextResponse.json({ ok: true, ...(await dryRunCron("monthly-close")) });
+    const result = await runCron("monthly-close", { retry: query.get("retry") === "1" });
+    return NextResponse.json({ ok: !result.tenants.some((t) => t.status === "failed" || t.status === "send_failed"), ...result });
   } catch (e) {
     console.error("monthly-close failed:", e instanceof Error ? e.message : "unknown");
     return NextResponse.json({ ok: false, error: "monthly close failed" }, { status: 500 });

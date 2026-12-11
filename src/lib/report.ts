@@ -4,7 +4,7 @@ import { mailReport, type MailTenant } from "@/lib/report/mailer";
 import { reportToPayload } from "@/lib/report/payload";
 import type { Report } from "@/lib/report/pnl";
 
-type ReportBusiness = { name: string; ownerEmail: string; ccEmail: string | null };
+type ReportBusiness = { name: string; reportRecipients: string[] };
 
 const isInt = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n);
 
@@ -34,8 +34,7 @@ export function buildMonthlyReportPayload(snapshot: Pick<MonthSnapshot, "month" 
   const payload = reportToPayload(report);
   for (const l of payload.lines) if (!isInt(l.cents) || typeof l.label !== "string") throw new Error(`Snapshot ${snapshot.month} has a malformed line in ${l.section}`);
 
-  const recipients = [business.ownerEmail, business.ccEmail].filter((e): e is string => !!e);
-  return { year: Number(m[1]), month: Number(m[2]), businessName: business.name, ...payload, recipients: [...new Set(recipients)] };
+  return { year: Number(m[1]), month: Number(m[2]), businessName: business.name, ...payload, recipients: [...new Set(business.reportRecipients.filter(Boolean))] };
 }
 
 /** Sends a locked month's P&L through the Apps Script (sheet tab + YTD + PDF email). Idempotent per month on the script side. */
@@ -47,9 +46,9 @@ export async function sendMonthlyReport(
   await mailReport(business, buildMonthlyReportPayload(snapshot, business), opts);
 }
 
-/** A TEST payload for any report (live or locked): owner only, flagged so the script writes it to the TEST workbook and labels everything TEST. */
-export function buildTestPayload(report: Report, business: ReportBusiness, month: string): MonthlyReportPayload {
+/** A TEST payload for any report (live or locked): to `to` (the tenant's owners) only, flagged so the script writes it to the TEST workbook and labels everything TEST. */
+export function buildTestPayload(report: Report, business: { name: string }, month: string, to: string[]): MonthlyReportPayload {
   const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
   if (!m) throw new Error(`Invalid month: ${month}`);
-  return { year: Number(m[1]), month: Number(m[2]), businessName: business.name, ...reportToPayload(report), recipients: [business.ownerEmail], test: true };
+  return { year: Number(m[1]), month: Number(m[2]), businessName: business.name, ...reportToPayload(report), recipients: to, test: true };
 }

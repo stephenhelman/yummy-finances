@@ -185,16 +185,16 @@ model Business {
   // false: Total Sales excludes sales tax and the Sales Tax category stays outside the P&L (cash notes show collected vs
   // remitted). true: Total Sales includes tax collected and Sales Tax is a P&L expense line. Net income is the same either way.
   salesTaxInRevenue       Boolean      @default(false)
-  ownerEmail              String
+  ownerEmail              String? // not read any more (step 14); dropped in step 19
   ccEmail                 String?
   createdAt               DateTime     @default(now())
   updatedAt               DateTime     @updatedAt
   type                    TenantType
   slug                    String       @unique // in URLs and `--tenant`; lowercase-with-dashes (database check)
   incomeSource            IncomeSource
-  reportRecipients        String[]     @default([]) // not read yet: reports still go to ownerEmail / ccEmail
-  workbookName            String? // the report workbook's name, without the year; null = no workbook. Not read yet
-  autoSend                Boolean      @default(false) // monthly jobs for this tenant; REPORTS_AUTO_SEND stays the master switch. Not read yet
+  reportRecipients        String[]     @default([]) // who a locked month's report is emailed to
+  workbookName            String?      @unique // the report workbook's name, without the year; null = no workbook. Never ends " TEST" (database check)
+  autoSend                Boolean      @default(false) // monthly jobs for this tenant; REPORTS_AUTO_SEND is the master switch, and both must be on
   // sales tax warning, in basis points (825 = 8.25%); null = no warning. Not read yet
   salesTaxExpectedRateBps Int?
   salesTaxWarnRateBps     Int?
@@ -613,4 +613,12 @@ model AuditLog {
   createdAt  DateTime  @default(now())
 
   @@index([businessId, createdAt])
+}
+
+// A short-lived lock on something that isn't one tenant's: a bank login being synced, a person connecting a bank.
+// (A tenant's own jobs lock in JobRun.) src/lib/system/app-lock.ts
+model AppLock {
+  key        String    @id // "plaid-item:<id>", "plaid-link:<userId>", "plaid-exchange:<userId>"
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
 }

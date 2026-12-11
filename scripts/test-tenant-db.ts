@@ -399,12 +399,11 @@ async function main() {
     // ============ cases that need later steps
     for (const [n, what, step] of [
       [6, "one bank login split across two tenants: add, modify, remove, pending to posted", "15, sync resolves per account"],
-      [8, "crons use each tenant's recipients and workbook, and one failure doesn't stop the others", "14, per-tenant reports and crons"],
     ] as const) console.log(`pending  case ${n}: ${what} [step ${step}]`);
   } finally {
     await h.close();
   }
-  console.log("ok  tenant client: schema coverage, refusals, cases 1, 2, 3, 4, 7, user client (case 5: test:access)");
+  console.log("ok  tenant client: schema coverage, refusals, cases 1, 2, 3, 4, 7, user client (case 5: test:access, case 8: test:crons)");
 }
 
 main().catch((e) => {

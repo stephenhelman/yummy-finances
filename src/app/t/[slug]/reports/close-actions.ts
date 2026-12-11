@@ -33,7 +33,7 @@ async function run(slug: string, formData: FormData, name: string, fn: (ctx: { d
   if (!(await claimLock(business.id, `${name}:${m}`, "10 minutes"))) redirect(withMessage(target, "error", "That is already running. Give it a minute."));
   let result: CloseResult;
   try {
-    result = await fn({ db: scope.db, deps: prismaCloseDeps(scope.db, business, actor), m, business });
+    result = await fn({ db: scope.db, deps: prismaCloseDeps(scope, business, actor), m, business });
   } finally {
     await releaseLock(business.id, `${name}:${m}`);
   }
@@ -49,6 +49,8 @@ export async function lockAndSendAction(slug: string, formData: FormData): Promi
     if (snap?.status !== "LOCKED") {
       const elig = lockEligibility(m, new Date(), business.timezone);
       if (!elig.ok) return { ok: false, code: "not_eligible", message: elig.reason };
+      // before locking: a locked month that has nobody to go to would just sit there unsent
+      if (!business.reportRecipients.length) return { ok: false, code: "blocked", message: "No report recipients are set for this business." };
       const report = await buildLiveReport(db, business, m);
       if (report.warnings.length && formData.get("ack") !== "1") return { ok: false, code: "blocked", message: "Tick the box to say you've read the warnings, then lock." };
     }
@@ -61,7 +63,7 @@ export async function resendAction(slug: string, formData: FormData): Promise<vo
 }
 
 export async function sendTestAction(slug: string, formData: FormData): Promise<void> {
-  await run(slug, formData, "send-test", ({ deps, m }) => sendTest(deps, m), "Test report sent to the owner's email (marked TEST). Nothing was locked.");
+  await run(slug, formData, "send-test", ({ deps, m }) => sendTest(deps, m), "Test report sent to the owner (marked TEST). Nothing was locked.");
 }
 
 /**
@@ -82,7 +84,7 @@ export async function fileMonthsAction(slug: string, formData: FormData): Promis
   let result: Awaited<ReturnType<typeof fileMonths>>;
   try {
     const acknowledged = new Set(formData.getAll("ack").map(String));
-    result = await fileMonths(prismaFileDeps(scope.db, business, actor), months, { acknowledged });
+    result = await fileMonths(prismaFileDeps(scope, business, actor), months, { acknowledged });
   } finally {
     await releaseLock(business.id, "file-past-months");
   }

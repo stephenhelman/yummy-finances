@@ -72,12 +72,9 @@ async function main() {
       data: {
         name: process.env.BUSINESS_NAME ?? "Ice Cream Shop",
         timezone,
-        ownerEmail: required("OWNER_EMAIL"),
-        ccEmail: process.env.CC_EMAIL || null,
         slug: SHOP_SLUG,
         type: "BUSINESS",
         incomeSource: "POS",
-        reportRecipients: [required("OWNER_EMAIL"), ...(process.env.CC_EMAIL ? [process.env.CC_EMAIL] : [])],
         workbookName: "Yummy Finances",
         autoSend: true,
         salesTaxExpectedRateBps: 825,

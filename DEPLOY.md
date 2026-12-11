@@ -65,7 +65,7 @@ Plaid only issues a link token for a redirect URI that is registered, so do this
 
 The preflight proves the registration: it asks Plaid for a link token with the URI and fails with "not registered" if Plaid refuses.
 
-**Do not set on Vercel:** `DIRECT_URL`, `OWNER_EMAIL`, `BUSINESS_NAME`, `CC_EMAIL` (migration/seed inputs that stay on your machine), `DEV_AUTH_BYPASS`.
+**Do not set on Vercel:** `DIRECT_URL`, `BUSINESS_NAME` (a seed input that stays on your machine), `DEV_AUTH_BYPASS`. `OWNER_EMAIL` and `CC_EMAIL` are no longer read by anything: report recipients live on each business.
 
 **Preview deployments get no database URL and are expected to fail closed.** A pushed branch must not reach real data, so set **no** variables for Preview. The build stops with `Preview build stopped: DATABASE_URL is not set` (`src/lib/preview-guard.ts`); a failed Preview deployment is the normal result.
 
@@ -133,18 +133,24 @@ Before the first production release, read the proposal for the data you actually
 
 ## Closing a month: Lock & send, and the monthly jobs
 
-**By hand** (Reports → a month): **Lock & send…** opens a confirm page that shows the numbers and every warning (you tick a box to say you've read them), then locks the month and emails the PDF and the Sheet link to the owner and cc. It is blocked for the current month and for a month that ended fewer than 3 days ago (late transactions). If sending fails the month stays **locked** and says "not sent": press **Re-send**. **Re-send** always sends the stored snapshot, never today's numbers. **Send test report** goes to the owner only, into a separate "Yummy Finances TEST {year}" workbook, and everything in it says TEST; it locks nothing.
+**By hand** (Reports → a month): **Lock & send…** opens a confirm page that shows the numbers and every warning (you tick a box to say you've read them), then locks the month and emails the PDF and the Sheet link to the business's report recipients (a business with none can't lock). The seed doesn't set recipients, so a fresh install has none until they are set on the business row. It is blocked for the current month and for a month that ended fewer than 3 days ago (late transactions). If sending fails the month stays **locked** and says "not sent": press **Re-send**. **Re-send** always sends the stored snapshot, never today's numbers. **Send test report** goes to the business's owner members only, into a separate "{workbook name} TEST {year}" workbook, and everything in it says TEST; it locks nothing.
 
 **Filing past months once:** Reports → **Lock & file past months** is a one-time catch-up for months reported by hand before the app existed. Choose a range (up to 12 months), review each month's numbers and warnings on the confirm page, tick each month's warnings, and it locks each month and writes its tab and the YTD Summary to the real workbook **without sending any email** (the Apps Script `noEmail` flag; publish the new version first). The same lock rules apply, and any month with unreviewed transactions makes the whole run refuse before anything is locked. Run it again after a failure or to refresh: locked months aren't locked twice, their tabs are simply rewritten from the saved numbers. A filed month shows "Locked and filed (no email sent)"; **Re-send** still emails it later.
 
-**Automatically**, both **off** unless `REPORTS_AUTO_SEND=true` (set it in Vercel only after a test report has looked right; `npm run preflight` shows whether it is on). `vercel.json` schedules them (UTC; 15:00 UTC is 9 am in El Paso in summer, 8 am in winter):
+**Automatically**, off unless `REPORTS_AUTO_SEND=true` (the master switch; set it in Vercel only after a test report has looked right) **and** the business has `autoSend` on. `vercel.json` schedules them (UTC; 15:00 UTC is 9 am in El Paso in summer, 8 am in winter):
 
 | When | Route | What it does |
 |---|---|---|
-| 3rd | `/api/cron/review-nudge` | Emails the owner how many of last month's bank transactions still need review (nothing if none). |
-| 5th | `/api/cron/monthly-close` | Sync (banks and Clover), then lock and send last month's report. It **refuses** to lock a month that still has unreviewed transactions, or when a bank needs attention, or when a sync failed: it emails a notice saying why and locks nothing. |
+| 3rd (and 4th) | `/api/cron/review-nudge` | Emails each business's owners and admins how many of last month's bank transactions still need review (nothing if none). |
+| 5th (to the 7th) | `/api/cron/monthly-close` | Syncs each bank login once and each business's Clover, then locks and sends last month's report to its recipients. It **refuses** to lock a month that still has unreviewed transactions, has no recipients, has a bank that needs attention or had a failed sync: it emails the owners and admins why and locks nothing. |
 
-Both are idempotent per month and are authenticated with `CRON_SECRET`, which Vercel Cron sends automatically. Check one without waiting: `curl -s -H "Authorization: Bearer $CRON_SECRET" https://<project>.vercel.app/api/cron/monthly-close` returns `{"ok":true,"status":"disabled"}` while it is off.
+Businesses are handled one at a time, and one failing doesn't stop the others. A run starts new businesses only for the first 150 seconds; the rest are `deferred` to the next day's run, which skips whatever is already done. A failed or blocked month is not repeated by itself.
+
+Both need `CRON_SECRET`, which Vercel Cron sends automatically. Add `?dryRun=1` to see what a run would do (it syncs, locks and sends nothing, and works with the switches off), or `?retry=1` to run failed and blocked months again:
+
+```bash
+curl -s -H "Authorization: Bearer $CRON_SECRET" "https://<project>.vercel.app/api/cron/monthly-close?dryRun=1" | jq
+```
 
 **The Apps Script must be updated first.** The `notice` type and test reports need a **new version of the existing deployment** (same `/exec` URL): follow "Changing the script later" in `apps-script/README.md`.
 
@@ -157,8 +163,6 @@ Scripts that work on one tenant's data take `--tenant <slug>` and use the shop (
 ```bash
 DIRECT_URL="$PROD_DIRECT_URL" \
 BUSINESS_TIMEZONE="America/Denver" \
-OWNER_EMAIL="owner@example.com" \
-CC_EMAIL="you@example.com" \
 BUSINESS_NAME="La Michoacana Yummy!" \
 npx prisma db seed
 
@@ -436,3 +440,13 @@ While the first part alone is live, the shop (only the shop) still falls back to
 **Changing the Clover token later** (until step 18 adds a screen for it): set `CLOVER_MERCHANT_ID` and `CLOVER_API_TOKEN` again, redeploy, call the import (expect `updated: 1`, `verified: 1`), then remove them. The import refuses a different merchant id.
 
 On dev: `npm run clover:import-connector -- --target dev`.
+
+## Reports per business (milestone 4)
+
+1. **Publish the Apps Script** as a new version of the existing deployment (`apps-script/README.md`). It works with the app that is live now.
+2. **Neon snapshot** of production.
+3. **Migrate** (`20261212000000_reports_per_tenant`): `npm run db:deploy -- --target prod`. It changes no rows, and the live app keeps working with it. This must be done **before** the push: the new code needs the `AppLock` table to sync a bank.
+4. **Push**, then run preflight: `apps script: version` and `reports: recipients` must not warn.
+5. Run both crons with `?dryRun=1` and check the recipient count and workbook name.
+
+`OWNER_EMAIL` and `CC_EMAIL` can be removed from Vercel after this is live.

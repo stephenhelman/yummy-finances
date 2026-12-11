@@ -151,6 +151,14 @@ async function main() {
     /duplicate key|unique/i,
     "unique month",
   );
+
+  // reports per tenant: no owner address needed, one workbook per tenant, and none may take a test workbook's name
+  const tenant = (slug: string, workbook: string) =>
+    db.exec(`INSERT INTO "Business"(id,name,timezone,"updatedAt",type,slug,"incomeSource","workbookName") VALUES ('${slug}','n','UTC',now(),'BUSINESS','${slug}','NONE','${workbook}')`);
+  await tenant("two", "Two Books");
+  await rejects(tenant("three", "Two Books"), /duplicate key|unique/i, "one workbook per tenant");
+  await rejects(tenant("three", "Two Books TEST"), /workbook_not_test/, "a test name");
+  await rejects(tenant("three", "Two Books test "), /workbook_not_test/, "a test name, any case");
   await db.close();
   await tenantBackfill(dir);
   await tenantFreeLogins(dir);

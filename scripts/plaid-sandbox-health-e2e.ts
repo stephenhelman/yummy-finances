@@ -7,7 +7,7 @@ import { Products } from "plaid";
 import { db } from "../src/lib/db";
 import { decrypt } from "../src/lib/crypto";
 import { PLAID_DAYS_REQUESTED } from "../src/lib/plaid-config";
-import { checkItemHealth, completeReconnect, connectItem, abandonLink, createLinkToken, createUpdateLinkToken, getPlaid, plaidErrorSummary, refreshAccounts } from "../src/lib/plaid";
+import { checkItemHealth, completeReconnect, connectItem, abandonLink, createLinkToken, lockHolder, createUpdateLinkToken, getPlaid, plaidErrorSummary, refreshAccounts } from "../src/lib/plaid";
 import { removeSandbox } from "./plaid-sandbox-remove";
 import { systemScope } from "../src/lib/system/scope";
 import { scriptTenant } from "./lib/tenant-arg";
@@ -75,7 +75,7 @@ async function main() {
     console.log("update-mode link_token created");
     // several banks are allowed, so a connect token is still issued (duplicates are refused at exchange)
     assert.ok((await createLinkToken(scope)).startsWith("link-sandbox-"));
-    await abandonLink(business.id);
+    await abandonLink(lockHolder(null, business.id));
 
     // --- completeReconnect is honest: Link not completed, so Plaid still says login required
     const re = await completeReconnect(scope, item.id);

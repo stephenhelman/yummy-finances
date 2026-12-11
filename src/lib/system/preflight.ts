@@ -110,6 +110,16 @@ export async function runPreflight(opts: { context: "cli" | "server"; env?: Node
   }
 
   out.push(autoSendCheck(env));
+  if (has("DATABASE_URL") && tenantId) {
+    out.push(
+      ...(await attempt("reports: recipients", env, async () => {
+        const without = (await listTenants(db)).filter((t) => t.autoSend && !t.reportRecipients.length).map((t) => t.slug);
+        return without.length
+          ? { name: "reports: recipients", status: "warn", message: `automatic sending is on but there are no report recipients: ${without.join(", ")}` }
+          : { name: "reports: recipients", status: "pass", message: "every business with automatic sending has some" };
+      })),
+    );
+  }
 
   // Apps Script mailer
   if (has("APPS_SCRIPT_URL") && has("APPS_SCRIPT_SECRET")) {
