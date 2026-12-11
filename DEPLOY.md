@@ -414,16 +414,21 @@ To rehearse the mechanics without changing anything: `npm run rehearse:rotation`
 
 ## Clover connector (milestone 3)
 
-Each tenant's Clover credentials are stored encrypted in the database. Until they are imported, the shop (only the shop) keeps using `CLOVER_MERCHANT_ID` and `CLOVER_API_TOKEN`, and preflight warns about it.
+Each tenant's Clover credentials are stored encrypted in the database. Production goes in **two pushes**, in this order. Do not skip ahead: step 12's code has no fallback to the environment, so it needs the connector to exist already.
 
-1. Apply the migration first (`npm run db:deploy -- --target prod`), then deploy.
-2. Import, once, inside Vercel. It is safe to repeat and returns counts only:
+1. **Neon snapshot** of production.
+2. **Migrate** (steps 10 and 11): `npm run db:deploy -- --target prod`. Check the endpoint it prints.
+3. **Push the first part** (steps 10 and 11, branch `milestone-3-connectors`) and wait for the deploy.
+4. **Import** the credentials, inside Vercel:
    ```bash
    curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" https://<project>.vercel.app/api/admin/import-clover-connector | jq
    ```
-   Expected: `{"ok":true,"created":1,"updated":0,"unchanged":0,"verified":1}`. `verified: 0` means the credentials were stored but Clover did not accept the check.
-3. Run preflight: `clover: connector`, `clover: merchant` and `clover: timezone` must pass.
+   Expected: `{"ok":true,"created":1,"updated":0,"unchanged":0,"verified":1}`. Anything else: stop. `verified: 0` means the credentials were stored but Clover did not accept the check.
+5. **Preflight**: `clover: connector`, `clover: merchant` and `clover: timezone` must pass, with no fallback warning.
+6. **Sync now**. It must succeed, and the function log must say `Clover sync: credentials from connector`.
+7. Only then **push step 12** (branch `milestone-3-step-12`), and run preflight again.
+8. Only after step 12 is live and preflight passes, remove `CLOVER_API_TOKEN` and `CLOVER_MERCHANT_ID` from Vercel.
 
-Until step 12 removes the fallback, changing the token in Vercel has no effect once the connector exists: run the import again.
+Until step 12 is live, the shop (only the shop) falls back to those two variables while it has no connector. Once the connector exists, changing the token in Vercel has no effect: run the import again.
 
 On dev: `npm run clover:import-connector -- --target dev`.

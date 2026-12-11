@@ -33,6 +33,7 @@ export async function runManualSync(scope: TenantScope, business: { id: string; 
   try {
     const month = currentMonth(new Date(), business.timezone);
     const clover = await loadClover(scope.db, business);
+    if (clover) console.info(`Clover sync: credentials from ${clover.source}`); // never the credentials themselves
     out.clover = { ok: true, report: clover ? await syncCloverMonth(scope.db, { businessId: business.id, timezone: business.timezone, month, client: clover.client }) : null };
     if (clover) await recordCloverStatus(scope.db, business.id, null);
   } catch (e) {

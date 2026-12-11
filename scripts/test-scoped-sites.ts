@@ -127,10 +127,26 @@ async function main() {
         const shown = await pages("other-llc");
         for (const mark of ["Point of sale", "Their Merchant", 'id="clover-h"']) assert.ok(shown.includes(mark), `connector, but no ${mark}`);
         for (const hidden of [secret, "their-clover-token", "THEIRMERCHANT"]) assert.ok(!shown.includes(hidden), "the page gives away credentials");
+        // Clover refuses the token: the sync records it, and the pages say so instead of crashing
+        globalThis.fetch = (async () => new Response("denied", { status: 401 })) as typeof fetch;
+        const { runAndRecordManualSync } = await import("../src/lib/sync-now");
+        const theirScope = systemScope(other.id);
+        const noBanks = { ...theirScope, banks: { ...theirScope.banks, list: (async () => []) as never } };
+        const { summary } = await runAndRecordManualSync(noBanks, await client.business.findUniqueOrThrow({ where: { id: other.id } }), "t");
+        assert.equal(summary.ok, false);
+        const row = await client.connector.findFirstOrThrow({ where: { businessId: other.id } });
+        assert.deepEqual([row.status, row.lastErrorCode], ["ERROR", "HTTP_401"]);
+        const refused = await pages("other-llc");
+        for (const mark of ["badge-bad", ">Problem<", "Clover turned down the access token", "HTTP_401"]) assert.ok(refused.includes(mark), `refused token, but no ${mark}`);
+        assert.ok(!refused.includes("their-clover-token"));
+
         const shopPages = await pages("shop");
         assert.ok(!shopPages.includes("Their Merchant") && !shopPages.includes("Point of sale"), "the shop shows another tenant's connector");
       } finally {
         globalThis.fetch = realFetch;
+        // leave the tenant as the checks below expect it: never synced, no POS
+        await client.auditLog.deleteMany({ where: { businessId: other.id, action: "sync_result" } });
+        await client.connector.deleteMany({ where: { businessId: other.id } });
       }
     }
     assert.deepEqual(errors, [], "errors logged while rendering");
