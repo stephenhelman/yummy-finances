@@ -66,7 +66,7 @@ function world(over: { now?: string; report?: ReturnType<typeof mkReport>; sendF
     },
     send: async (snap) => { if (over.sendFails?.()) throw new Error("Apps Script timed out"); state.sends.push(JSON.stringify(snap.dataJson)); },
     recordSent: async (m, when) => { state.snaps.get(m)!.emailSentAt = when; },
-    sendTest: async (m, r) => { state.tests.push(`${m}:${r.label}`); },
+    sendTest: async (m, r, to) => { state.tests.push(`${m}:${r.label}:${to}`); },
     audit: async (action, payload) => { state.audits.push({ action, payload }); },
   };
   return { deps, state, setNow: (iso: string) => { nowIso = iso; } };
@@ -132,23 +132,25 @@ async function main() {
 // ---- Send test report ------------------------------------------------------------------------------------------------------
 {
   const w = world();
-  const r = await sendTest(w.deps, "2026-09");
+  const r = await sendTest(w.deps, "2026-09", "me@x.com");
   assert.ok(r.ok);
-  assert.deepEqual(w.state.tests, ["2026-09:2026-09"]);
+  assert.deepEqual(w.state.tests, ["2026-09:2026-09:me@x.com"]);
+  assert.ok(!(await sendTest(w.deps, "2026-09", null)).ok, "nobody to send it to");
+  assert.equal(w.state.tests.length, 1);
   assert.equal(w.state.snaps.size, 0, "a test locks nothing");
   assert.equal(w.state.locks + w.state.sends.length, 0, "and sends no real report");
   assert.deepEqual(w.state.audits.map((a) => a.action), ["report.test"]);
   // for a locked month the test uses the stored report
   await lockAndSend(w.deps, "2026-09", { actor: "me" });
   w.deps.liveReport = async () => { throw new Error("locked months aren't recomputed"); };
-  assert.ok((await sendTest(w.deps, "2026-09")).ok);
+  assert.ok((await sendTest(w.deps, "2026-09", "me@x.com")).ok);
   // a failing test reports it and still changes nothing
   w.deps.sendTest = async () => { throw new Error("boom"); };
-  const bad = await sendTest(w.deps, "2026-09");
+  const bad = await sendTest(w.deps, "2026-09", "me@x.com");
   assert.ok(!bad.ok && /didn't send/.test(bad.message));
   // the payload itself: owner only, flagged test
   const p = buildTestPayload(mkReport(0), { name: "Yummy" }, "2026-09", ["owner@x.com"]);
-  assert.deepEqual(p.recipients, ["owner@x.com"], "a test goes to the owners it is given, never the report recipients");
+  assert.deepEqual(p.recipients, ["owner@x.com"], "a test goes to the address it is given and no other");
   assert.equal(p.test, true);
   assert.deepEqual([p.year, p.month], [2026, 9]);
 }

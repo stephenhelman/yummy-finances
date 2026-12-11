@@ -21,7 +21,7 @@ export type CloseDeps = {
   /** Throws on failure. */
   send(snapshot: Snapshot): Promise<void>;
   recordSent(month: string, at: Date): Promise<void>;
-  sendTest(month: string, report: Report): Promise<void>;
+  sendTest(month: string, report: Report, to: string): Promise<void>;
   audit(action: string, payload: Record<string, unknown>): Promise<void>;
 };
 
@@ -77,12 +77,16 @@ export async function resend(deps: CloseDeps, month: string): Promise<CloseResul
   return { ok: true, locked: true, sent: true, alreadyLocked: true };
 }
 
-/** A clearly labelled TEST copy of the report as it would look. Changes nothing about the month. */
-export async function sendTest(deps: CloseDeps, month: string): Promise<CloseResult> {
+/**
+ * A clearly labelled TEST copy of the report as it would look, to `to` alone: the person who pressed the button, never the
+ * report recipients or anyone else in the business. Changes nothing about the month.
+ */
+export async function sendTest(deps: CloseDeps, month: string, to: string | null): Promise<CloseResult> {
+  if (!to) return { ok: false, code: "blocked", message: "Sign in with your email address to send yourself a test report." };
   const snap = await deps.getSnapshot(month);
   const report = snap?.status === "LOCKED" ? (snap.dataJson as Report) : await deps.liveReport(month);
   try {
-    await deps.sendTest(month, report);
+    await deps.sendTest(month, report, to);
   } catch (e) {
     await deps.audit("report.test_failed", { month, error: msg(e) });
     return { ok: false, code: "send_failed", message: `The test report didn't send: ${msg(e)}.` };

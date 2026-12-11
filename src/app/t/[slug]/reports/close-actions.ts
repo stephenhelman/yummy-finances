@@ -24,8 +24,8 @@ const month = (f: FormData, reports: string) => {
   return m;
 };
 
-async function run(slug: string, formData: FormData, name: string, fn: (ctx: { db: TenantDb; deps: ReturnType<typeof prismaCloseDeps>; m: string; business: Tenant }) => Promise<CloseResult>, done: string, back?: (m: string) => string): Promise<never> {
-  const { business, scope, member: { actor } } = await requireTenant(slug, "ADMIN");
+async function run(slug: string, formData: FormData, name: string, fn: (ctx: { db: TenantDb; deps: ReturnType<typeof prismaCloseDeps>; m: string; business: Tenant; email: string | null }) => Promise<CloseResult>, done: string, back?: (m: string) => string): Promise<never> {
+  const { business, scope, member: { actor, email } } = await requireTenant(slug, "ADMIN");
   const reports = tenantPath(business.slug, "/reports");
   const m = month(formData, reports);
   const target = back ? back(m) : `${reports}/${m}`;
@@ -33,7 +33,7 @@ async function run(slug: string, formData: FormData, name: string, fn: (ctx: { d
   if (!(await claimLock(business.id, `${name}:${m}`, "10 minutes"))) redirect(withMessage(target, "error", "That is already running. Give it a minute."));
   let result: CloseResult;
   try {
-    result = await fn({ db: scope.db, deps: prismaCloseDeps(scope, business, actor), m, business });
+    result = await fn({ db: scope.db, deps: prismaCloseDeps(scope, business, actor), m, business, email });
   } finally {
     await releaseLock(business.id, `${name}:${m}`);
   }
@@ -63,7 +63,7 @@ export async function resendAction(slug: string, formData: FormData): Promise<vo
 }
 
 export async function sendTestAction(slug: string, formData: FormData): Promise<void> {
-  await run(slug, formData, "send-test", ({ deps, m }) => sendTest(deps, m), "Test report sent to the owner (marked TEST). Nothing was locked.");
+  await run(slug, formData, "send-test", ({ deps, m, email }) => sendTest(deps, m, email), "Test report sent to you (marked TEST). Nothing was locked.");
 }
 
 /**

@@ -69,7 +69,7 @@ export default async function ReportMonthPage({ params, searchParams }: { params
           </form>
         </div>
         {status === "DRAFT" && !elig.ok ? <p className="small muted">{elig.reason}</p> : null}
-        <p className="small muted">A test report goes to the owner only, into a separate &ldquo;{business.workbookName ?? "Yummy Finances"} TEST&rdquo; workbook, and is marked TEST everywhere. It locks nothing.</p>
+        <p className="small muted">A test report goes only to you, into a separate &ldquo;{business.workbookName ?? "Yummy Finances"} TEST&rdquo; workbook, and is marked TEST everywhere. It locks nothing.</p>
       </section>
       {status === "LOCKED" && source === "live" ? <p className="alert alert-warn" role="status"><strong>Locked in an older layout</strong>Showing today&rsquo;s numbers in the new layout. The locked snapshot is unchanged.</p> : null}
       {report.salesTaxInRevenue ? <p className="small muted">Sales tax is included in revenue (and shown as an expense).</p> : null}

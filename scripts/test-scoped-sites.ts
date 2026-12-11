@@ -44,7 +44,7 @@ async function main() {
 
   try {
     for (const t of [shop, other]) await client.plaidItem.updateMany({ where: { businessId: t.id }, data: { accessTokenEnc: encrypt(`access-${t.id}`) } });
-    const person = async (email: string, role: "OWNER" | "VIEWER") => {
+    const person = async (email: string, role: "OWNER" | "ADMIN" | "VIEWER") => {
       const u = await client.user.create({ data: { email } });
       for (const t of [shop, other]) await client.membership.create({ data: { userId: u.id, businessId: t.id, role } });
     };
@@ -220,6 +220,46 @@ async function main() {
     await deps.audit("report.test", { month: MONTH });
     await untouched("month locking");
     await assert.rejects(prismaCloseDeps(reader, await business(shop), "viewer").lock("2026-02", await deps.liveReport("2026-02"), "h"), /read-only/);
+
+    // ---- Send test report: to whoever pressed it and nobody else, whatever the recipients and owners are
+    {
+      await person("admin@example.test", "ADMIN");
+      await client.business.update({ where: { id: shop.id }, data: { workbookName: "Shop Books", reportRecipients: ["reports@example.test"] } });
+      const { sendTestAction } = await import("../src/app/t/[slug]/reports/close-actions");
+      const form = new FormData();
+      form.set("month", MONTH);
+      const mailed: { recipients: string[]; test?: boolean; workbookName?: string }[] = [];
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = (async (_url: string, init: { body: string }) => {
+        const body = JSON.parse(init.body);
+        if (body.type !== "ping") mailed.push(body);
+        return new Response(JSON.stringify({ ok: true, scriptVersion: 2 }));
+      }) as typeof fetch;
+      Object.assign(process.env, { APPS_SCRIPT_URL: "https://script.example/exec", APPS_SCRIPT_SECRET: "s".repeat(20) });
+      const press = () => sendTestAction("shop", form).then(() => "", (e: { digest?: string }) => decodeURIComponent(String(e.digest ?? e).replace(/\+/g, " ")));
+      try {
+        for (const email of ["owner@example.test", "admin@example.test"]) {
+          mailed.length = 0;
+          cookie = await createSessionToken(email);
+          assert.match(await press(), /sent to you/);
+          assert.deepEqual(mailed.map((p) => [p.recipients, p.test, p.workbookName]), [[[email], true, "Shop Books TEST"]]);
+        }
+        mailed.length = 0;
+        cookie = await createSessionToken("viewer@example.test");
+        await press();
+        // the emergency passcode stands for the platform admin but is nobody's inbox
+        await client.user.update({ where: { email: "owner@example.test" }, data: { isPlatformAdmin: true } });
+        Object.assign(process.env, { LOGIN_PASSCODE: "p".repeat(24) });
+        cookie = await createSessionToken("", Date.now(), "passcode");
+        assert.match(await press(), /Sign in with your email/);
+        assert.deepEqual(mailed, [], "a viewer or a passcode sends nothing");
+      } finally {
+        globalThis.fetch = realFetch;
+        delete process.env.APPS_SCRIPT_URL;
+        delete process.env.APPS_SCRIPT_SECRET;
+        delete process.env.LOGIN_PASSCODE;
+      }
+    }
 
     // ---- settings: only the tenant's own row, only OWNER or ADMIN, audited when it changes
     await assert.rejects(reader.settings.setSalesTaxInRevenue(true, "viewer"), /read-only/);

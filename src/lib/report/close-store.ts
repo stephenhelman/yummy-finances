@@ -6,7 +6,6 @@ import { mailReport, type MailTenant } from "@/lib/report/mailer";
 import type { CloseDeps, Snapshot } from "@/lib/report/close-month";
 import type { FileDeps } from "@/lib/report/file-months";
 import { lockMonth, recordDelivery } from "@/lib/snapshots";
-import type { TenantMembers } from "@/lib/system/tenant-members";
 
 type Business = MailTenant & { id: string; name: string; timezone: string; salesTaxInRevenue: boolean; reportRecipients: string[] };
 
@@ -14,10 +13,10 @@ type Client = Parameters<typeof buildLiveReport>[0];
 
 const toSnap = (s: MonthSnapshot): Snapshot => ({ month: s.month, status: s.status, dataJson: s.dataJson, emailSentAt: s.emailSentAt });
 
-type Scope = { db: Client & Pick<PrismaClient, "monthSnapshot" | "auditLog">; members: TenantMembers };
+type Scope = { db: Client & Pick<PrismaClient, "monthSnapshot" | "auditLog"> };
 
 /** Wires the close/send orchestration to the database and the Apps Script mailer. */
-export function prismaCloseDeps({ db, members }: Scope, business: Business, actor: string, now: () => Date = () => new Date()): CloseDeps {
+export function prismaCloseDeps({ db }: Scope, business: Business, actor: string, now: () => Date = () => new Date()): CloseDeps {
   const find = (month: string) => db.monthSnapshot.findUnique({ where: { businessId_month: { businessId: business.id, month } } });
   return {
     now,
@@ -38,10 +37,10 @@ export function prismaCloseDeps({ db, members }: Scope, business: Business, acto
       const s = await find(month);
       if (s) await recordDelivery(db, s.id, { emailSentAt: at });
     },
-    sendTest: async (month, report) => {
+    sendTest: async (month, report, to) => {
       const stored = asReport(report);
       if (!stored) throw new Error("That month's report is in an older format");
-      await mailReport(business, buildTestPayload(stored, business, month, await members.emails(["OWNER"])));
+      await mailReport(business, buildTestPayload(stored, business, month, [to]));
     },
     audit: async (action, payload) => {
       await db.auditLog.create({ data: { businessId: business.id, actor, action, entity: "MonthSnapshot", payload: payload as Prisma.InputJsonValue } });
