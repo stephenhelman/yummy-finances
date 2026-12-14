@@ -13,8 +13,8 @@ export type StatementRow = {
   checkNumber?: string;
 };
 
-export type ParsedStatement = {
-  format: "boa-checking";
+/** What every format has. Opening and closing are the balances as the statement prints them (on a card, the amount owed). */
+type StatementBase = {
   periodStart: string;
   periodEnd: string;
   last4: string;
@@ -22,6 +22,12 @@ export type ParsedStatement = {
   headersMatch: boolean;
   openingCents: number;
   closingCents: number;
+  /** Lines the parser could not account for. Page and position only: never the text. */
+  problems: string[];
+};
+
+export type BoaStatement = StatementBase & {
+  format: "boa-checking";
   summary: Record<Section, number>;
   /** The "Total …" line under each section, where one is printed. */
   sectionTotals: Partial<Record<Section, number>>;
@@ -33,9 +39,32 @@ export type ParsedStatement = {
   cardSubtotals: { page: number; printedCents: number; rowsCents: number }[];
   dailyBalances: { date: string; balanceCents: number }[];
   rows: StatementRow[];
-  /** Lines the parser could not account for. Page and position only: never the text. */
-  problems: string[];
 };
+
+// A card statement's summary lines. "credits" is payments and credits together, printed negative: every figure on a card
+// statement already has our sign.
+export type CardType = "credits" | "purchases" | "cashAdvances" | "balanceTransfers" | "fees" | "interest";
+export const CARD_TYPES: readonly CardType[] = ["credits", "purchases", "cashAdvances", "balanceTransfers", "fees", "interest"];
+
+export type CardRow = {
+  section: CardType;
+  page: number;
+  date: string; // YYYY-MM-DD, the date of the transaction
+  description: string;
+  amountCents: number; // positive = money out
+  /** The statement marks some rows with a leading "&"; it is not part of the name. */
+  marked: boolean;
+};
+
+export type ChaseStatement = StatementBase & {
+  format: "chase-card";
+  summary: Record<CardType, number>;
+  /** Each cardholder's "TRANSACTIONS THIS CYCLE" line beside the sum of the rows in that block. */
+  cardTotals: { page: number; cardLast4: string; printedCents: number; rowsCents: number }[];
+  rows: CardRow[];
+};
+
+export type ParsedStatement = BoaStatement | ChaseStatement;
 
 /** The file is not a statement this code reads. The message never quotes the document. */
 export class UnknownFormat extends Error {

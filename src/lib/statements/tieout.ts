@@ -1,15 +1,38 @@
 // Does a parsed statement add up? Every check is to the cent. Any failure here blocks an import; the daily balances are an
 // extra look that reports but does not block. Messages carry differences and counts, never the statement's own figures.
-import { SECTIONS, type ParsedStatement, type Section } from "@/lib/statements/types";
+import { CARD_TYPES, SECTIONS, type BoaStatement, type ChaseStatement, type ParsedStatement, type Section } from "@/lib/statements/types";
 
 export type Check = { name: string; ok: boolean; detail?: string };
-export type TieOut = { ok: boolean; checks: Check[]; extra: Check[]; rowCounts: Record<Section, number> };
+export type TieOut = { ok: boolean; checks: Check[]; extra: Check[]; rowCounts: Record<string, number> };
 
 const money = (c: number) => `${c < 0 ? "-" : ""}${Math.floor(Math.abs(c) / 100)}.${String(Math.abs(c) % 100).padStart(2, "0")}`;
 const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
 const equal = (name: string, got: number, want: number): Check => ({ name, ok: got === want, ...(got === want ? {} : { detail: `off by ${money(got - want)}` }) });
 
 export function tieOut(s: ParsedStatement): TieOut {
+  return s.format === "boa-checking" ? tieOutChecking(s) : tieOutCard(s);
+}
+
+/** The checks every format ends with. */
+const readChecks = (s: ParsedStatement): Check[] => [
+  { name: "page headers name the same account", ok: s.headersMatch },
+  { name: "every line in the sections was read", ok: !s.problems.length, ...(s.problems.length ? { detail: s.problems.join("; ") } : {}) },
+];
+
+function tieOutCard(s: ChaseStatement): TieOut {
+  const rowsOf = (k: string) => s.rows.filter((r) => r.section === k);
+  const checks: Check[] = [
+    equal("summary: previous + lines = new balance", s.openingCents + sum(CARD_TYPES.map((k) => s.summary[k])), s.closingCents),
+    equal("rows: previous + every row = new balance", s.openingCents + sum(s.rows.map((r) => r.amountCents)), s.closingCents),
+    ...CARD_TYPES.map((k) => equal(`${k}: rows = summary`, sum(rowsOf(k).map((r) => r.amountCents)), s.summary[k])),
+    ...s.cardTotals.map((c, i) => equal(`card total ${i + 1} (page ${c.page})`, c.rowsCents, c.printedCents)),
+    ...readChecks(s),
+  ];
+  const rowCounts = Object.fromEntries(CARD_TYPES.map((k) => [k, rowsOf(k).length]));
+  return { ok: checks.every((c) => c.ok), checks, extra: [], rowCounts };
+}
+
+function tieOutChecking(s: BoaStatement): TieOut {
   const inSection = (k: Section) => s.rows.filter((r) => r.section === k);
   // rows as the statement prints them: money in positive
   const printed = (k: Section) => -sum(inSection(k).map((r) => r.amountCents)) || 0;
@@ -34,8 +57,7 @@ export function tieOut(s: ParsedStatement): TieOut {
     checks.push({ name: "withdrawals + checks + fees: row count = printed count", ok, ...(ok ? {} : { detail: `${debits} rows, ${s.printedDebitCount} printed` }) });
   }
   s.cardSubtotals.forEach((c, i) => checks.push(equal(`card subtotal ${i + 1} (page ${c.page})`, c.rowsCents, c.printedCents)));
-  checks.push({ name: "page headers name the same account", ok: s.headersMatch });
-  checks.push({ name: "every line in the sections was read", ok: !s.problems.length, ...(s.problems.length ? { detail: s.problems.join("; ") } : {}) });
+  checks.push(...readChecks(s));
 
   const extra: Check[] = [];
   if (s.dailyBalances.length) {
@@ -49,11 +71,12 @@ export type Link = { from: ParsedStatement; to: ParsedStatement; ok: boolean; de
 
 /** Statements of one account that follow each other: the second starts where the first ended. */
 export function chain(statements: readonly ParsedStatement[]): Link[] {
-  const sorted = [...statements].sort((a, b) => a.last4.localeCompare(b.last4) || a.periodStart.localeCompare(b.periodStart));
+  const account = (s: ParsedStatement) => `${s.format} ${s.last4}`;
+  const sorted = [...statements].sort((a, b) => account(a).localeCompare(account(b)) || a.periodStart.localeCompare(b.periodStart));
   const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
   return sorted.flatMap((to, i) => {
     const from = sorted[i - 1];
-    if (!from || from.last4 !== to.last4) return [];
+    if (!from || account(from) !== account(to)) return [];
     if (nextDay(from.periodEnd) !== to.periodStart) return [{ from, to, ok: false, detail: "the periods are not consecutive" }];
     const gap = to.openingCents - from.closingCents;
     return [{ from, to, ok: gap === 0, ...(gap ? { detail: `off by ${money(gap)}` } : {}) }];

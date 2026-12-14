@@ -5,7 +5,7 @@
 // these is reported as a problem, so nothing is dropped without saying so. Everything outside a section is ignored (notices,
 // check images, blank pages).
 import { toLines, type Extracted, type TextItem } from "@/lib/statements/extract";
-import { UnknownFormat, type ParsedStatement, type Section, type StatementRow } from "@/lib/statements/types";
+import { UnknownFormat, type BoaStatement, type Section, type StatementRow } from "@/lib/statements/types";
 
 // Where the columns are, in points
 const DATE_X = 36;
@@ -59,7 +59,7 @@ export function isBoaChecking(doc: Extracted): boolean {
   return has(/Bank of America/) && has(/^Account summary\b/) && has(/^Beginning balance on /) && has(/^Deposits and other credits /) && has(/^Withdrawals and other debits /);
 }
 
-export function parseBoaChecking(doc: Extracted): ParsedStatement {
+export function parseBoaChecking(doc: Extracted): BoaStatement {
   if (!isBoaChecking(doc)) throw new UnknownFormat("Not a Bank of America checking statement this app can read.");
   const lines = toLines(doc.items);
 
@@ -88,7 +88,7 @@ export function parseBoaChecking(doc: Extracted): ParsedStatement {
   const withdrawals = figure(/^Withdrawals and other debits$/);
   if (openingCents === null || closingCents === null || deposits === null || withdrawals === null) throw new UnknownFormat("The account summary is incomplete.");
 
-  const out: ParsedStatement = {
+  const out: BoaStatement = {
     format: "boa-checking", periodStart, periodEnd, last4, headersMatch: true, openingCents, closingCents,
     // a statement with no checks or fees at all may leave the line out; the balances then still have to tie out
     summary: { deposits, withdrawals, checks: figure(/^Checks$/) ?? 0, fees: figure(/^Service fees$/) ?? 0 },

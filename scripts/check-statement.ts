@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { readStatement } from "../src/lib/statements/read";
 import { chain, tieOut } from "../src/lib/statements/tieout";
-import { SECTIONS, UnknownFormat, type ParsedStatement } from "../src/lib/statements/types";
+import { UnknownFormat, type ParsedStatement } from "../src/lib/statements/types";
 
 async function main() {
   const args = process.argv.slice(2);
@@ -35,8 +35,10 @@ async function main() {
     const result = tieOut(statement);
     const last4 = statement.headersMatch && (!expected || statement.last4 === expected);
     console.log(`  format ${statement.format}, period ${statement.periodStart} to ${statement.periodEnd}, last-4 match: ${last4 ? "yes" : "no"}`);
-    console.log(`  rows: ${SECTIONS.map((k) => `${k} ${result.rowCounts[k]}${statement.printedCounts[k] === undefined ? "" : ` (printed ${statement.printedCounts[k]})`}`).join(", ")}`);
-    if (statement.printedDebitCount !== undefined) console.log(`  debits (withdrawals + checks + fees) printed: ${statement.printedDebitCount}`);
+    const printed: Partial<Record<string, number>> = statement.format === "boa-checking" ? statement.printedCounts : {};
+    console.log(`  rows: ${Object.entries(result.rowCounts).map(([k, n]) => `${k} ${n}${printed[k] === undefined ? "" : ` (printed ${printed[k]})`}`).join(", ")}`);
+    if (statement.format === "boa-checking" && statement.printedDebitCount !== undefined) console.log(`  debits (withdrawals + checks + fees) printed: ${statement.printedDebitCount}`);
+    if (statement.format === "chase-card") console.log(`  cardholder totals checked: ${statement.cardTotals.length}`);
     for (const c of [...result.checks, ...result.extra]) if (!c.ok) console.log(`  FAIL  ${c.name}${c.detail ? `: ${c.detail}` : ""}`);
     for (const c of result.extra) if (c.ok) console.log(`  ok    ${c.name}`);
     console.log(`  tie-out: ${result.ok ? "PASS" : "FAIL"} (${result.checks.filter((c) => c.ok).length}/${result.checks.length} checks)`);
@@ -44,7 +46,7 @@ async function main() {
   }
 
   const links = chain(parsed.map((p) => p.statement));
-  if (links.length) console.log("\nconsecutive statements (ending balance = next beginning balance)");
+  if (links.length) console.log("\nconsecutive statements (ending or new balance = next beginning or previous balance)");
   const nameOf = (s: ParsedStatement) => parsed.find((p) => p.statement === s)!.name;
   for (const link of links) {
     console.log(`  ${link.ok ? "PASS" : "FAIL"}  ${nameOf(link.from)} -> ${nameOf(link.to)}${link.detail ? `: ${link.detail}` : ""}`);

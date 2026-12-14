@@ -157,14 +157,14 @@ export function boaPages(f: Fixture, perPage = 3): Page[] {
   return pages;
 }
 
-export function toPdf(pages: Page[]): Uint8Array {
+export function toPdf(pages: Page[], [width, height] = [612, 792]): Uint8Array {
   const esc = (s: string) => s.replace(/[\\()]/g, "\\$&");
   const objects: string[] = ["<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>"];
   const kids: string[] = [];
   for (const page of pages) {
     const stream = page.map((t) => `BT /F1 ${SIZE} Tf ${t.x.toFixed(2)} ${t.y.toFixed(2)} Td (${esc(t.text)}) Tj ET`).join("\n");
     objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
-    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${objects.length} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`);
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Contents ${objects.length} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`);
     kids.push(`${objects.length} 0 R`);
   }
   objects[1] = `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${kids.length} >>`;
