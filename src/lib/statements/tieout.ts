@@ -1,0 +1,61 @@
+// Does a parsed statement add up? Every check is to the cent. Any failure here blocks an import; the daily balances are an
+// extra look that reports but does not block. Messages carry differences and counts, never the statement's own figures.
+import { SECTIONS, type ParsedStatement, type Section } from "@/lib/statements/types";
+
+export type Check = { name: string; ok: boolean; detail?: string };
+export type TieOut = { ok: boolean; checks: Check[]; extra: Check[]; rowCounts: Record<Section, number> };
+
+const money = (c: number) => `${c < 0 ? "-" : ""}${Math.floor(Math.abs(c) / 100)}.${String(Math.abs(c) % 100).padStart(2, "0")}`;
+const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
+const equal = (name: string, got: number, want: number): Check => ({ name, ok: got === want, ...(got === want ? {} : { detail: `off by ${money(got - want)}` }) });
+
+export function tieOut(s: ParsedStatement): TieOut {
+  const inSection = (k: Section) => s.rows.filter((r) => r.section === k);
+  // rows as the statement prints them: money in positive
+  const printed = (k: Section) => -sum(inSection(k).map((r) => r.amountCents)) || 0;
+  const rowCounts = Object.fromEntries(SECTIONS.map((k) => [k, inSection(k).length])) as Record<Section, number>;
+
+  const checks: Check[] = [
+    equal("summary: beginning + sections = ending", s.openingCents + sum(SECTIONS.map((k) => s.summary[k])), s.closingCents),
+    equal("rows: beginning + every row = ending", s.openingCents - sum(s.rows.map((r) => r.amountCents)), s.closingCents),
+  ];
+  for (const k of SECTIONS) {
+    checks.push(equal(`${k}: rows = summary`, printed(k), s.summary[k]));
+    const total = s.sectionTotals[k];
+    if (total !== undefined) checks.push(equal(`${k}: rows = section total`, printed(k), total));
+    // a section with nothing in it prints no total
+    else if (s.summary[k] !== 0 || rowCounts[k]) checks.push({ name: `${k}: rows = section total`, ok: false, detail: "no total line found" });
+    const count = s.printedCounts[k];
+    if (count !== undefined) checks.push({ name: `${k}: row count = printed count`, ok: count === rowCounts[k], ...(count === rowCounts[k] ? {} : { detail: `${rowCounts[k]} rows, ${count} printed` }) });
+  }
+  if (s.printedDebitCount !== undefined) {
+    const debits = rowCounts.withdrawals + rowCounts.checks + rowCounts.fees;
+    const ok = debits === s.printedDebitCount;
+    checks.push({ name: "withdrawals + checks + fees: row count = printed count", ok, ...(ok ? {} : { detail: `${debits} rows, ${s.printedDebitCount} printed` }) });
+  }
+  s.cardSubtotals.forEach((c, i) => checks.push(equal(`card subtotal ${i + 1} (page ${c.page})`, c.rowsCents, c.printedCents)));
+  checks.push({ name: "page headers name the same account", ok: s.headersMatch });
+  checks.push({ name: "every line in the sections was read", ok: !s.problems.length, ...(s.problems.length ? { detail: s.problems.join("; ") } : {}) });
+
+  const extra: Check[] = [];
+  if (s.dailyBalances.length) {
+    const off = s.dailyBalances.filter((d) => s.openingCents - sum(s.rows.filter((r) => r.date <= d.date).map((r) => r.amountCents)) !== d.balanceCents);
+    extra.push({ name: `daily ledger balances (${s.dailyBalances.length} days)`, ok: !off.length, ...(off.length ? { detail: `${off.length} days differ` } : {}) });
+  }
+  return { ok: checks.every((c) => c.ok), checks, extra, rowCounts };
+}
+
+export type Link = { from: ParsedStatement; to: ParsedStatement; ok: boolean; detail?: string };
+
+/** Statements of one account that follow each other: the second starts where the first ended. */
+export function chain(statements: readonly ParsedStatement[]): Link[] {
+  const sorted = [...statements].sort((a, b) => a.last4.localeCompare(b.last4) || a.periodStart.localeCompare(b.periodStart));
+  const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  return sorted.flatMap((to, i) => {
+    const from = sorted[i - 1];
+    if (!from || from.last4 !== to.last4) return [];
+    if (nextDay(from.periodEnd) !== to.periodStart) return [{ from, to, ok: false, detail: "the periods are not consecutive" }];
+    const gap = to.openingCents - from.closingCents;
+    return [{ from, to, ok: gap === 0, ...(gap ? { detail: `off by ${money(gap)}` } : {}) }];
+  });
+}
