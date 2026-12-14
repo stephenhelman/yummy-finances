@@ -42,6 +42,7 @@ export default async function ConnectionsPage({ params }: { params: Promise<{ sl
   // encrypted with another key. Say so plainly instead of failing.
   const otherEnvItems = envError ? [] : await scope.banks.listOtherEnvironments(env);
   const lastSync = await getLastSyncSummary(scope.db, business.id);
+  const statementOnly = await scope.db.bankAccount.findMany({ where: { businessId: business.id, plaidItemId: null }, orderBy: [{ institutionName: "asc" }, { name: "asc" }] });
   // never the credentials: only what the card shows
   const connector = await scope.db.connector.findFirst({
     where: { businessId: business.id, type: "CLOVER" },
@@ -139,6 +140,28 @@ export default async function ConnectionsPage({ params }: { params: Promise<{ sl
           </section>
         );
       })}
+
+      {statementOnly.length ? (
+        <section className="card stack" aria-labelledby="statement-h">
+          <h2 id="statement-h">Statement-only accounts</h2>
+          <p className="small muted">No bank connection: their transactions come from uploaded statements. Only accounts marked “synced” are used for your numbers.</p>
+          <ul className="list">
+            {statementOnly.map((a) => (
+              <li key={a.id}>
+                <div className="grow">
+                  <div>{a.institutionName} · {a.name}{a.mask ? ` ••••${a.mask}` : ""}</div>
+                  <div className="small muted">{a.subtype ?? a.type} · {a.included ? "synced" : "not synced"}</div>
+                </div>
+                <form action={toggleAccount}>
+                  <input type="hidden" name="accountId" value={a.id} />
+                  <input type="hidden" name="included" value={a.included ? "false" : "true"} />
+                  <button type="submit" className="btn btn-secondary btn-sm">{a.included ? "Stop syncing" : "Sync"}</button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {connector ? (
         <section className="card" aria-labelledby="pos-h">

@@ -42,6 +42,7 @@ export default async function BanksPage({ searchParams }: { searchParams: Promis
   }
   const items = envError ? [] : await banks.listWithAccounts(env);
   const others = envError ? [] : await banks.listOtherEnvironments(env);
+  const statementOnly = await banks.statementAccounts();
   // where an account may go: the businesses this person owns or administers
   const tenants = (await user.tenants()).filter((m) => m.role === "OWNER" || m.role === "ADMIN").map((m) => m.business);
   const tz = (await user.tenants())[0]?.business.timezone ?? "America/Denver";
@@ -89,28 +90,45 @@ export default async function BanksPage({ searchParams }: { searchParams: Promis
               <h3>Accounts</h3>
               <p className="small muted">Each account belongs to one business&rsquo;s books, or to none. Moving one is explained before it happens.</p>
               <ul className="list">
-                {item.accounts.map((a) => (
-                  <li key={a.id}>
-                    <div className="grow">
-                      <div>{a.name}{a.mask ? ` ••••${a.mask}` : ""}</div>
-                      <div className="small muted">{a.subtype ?? a.type} · {a.business ? a.business.name : "Unassigned"}</div>
-                    </div>
-                    <form action={askMoveAction} className="row">
-                      <input type="hidden" name="accountId" value={a.id} />
-                      <select aria-label={`Business for ${a.name}`} name="to" className="input" defaultValue={a.businessId ?? ""}>
-                        <option value="">Unassigned</option>
-                        {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                        {a.business && !tenants.some((t) => t.id === a.business!.id) ? <option value={a.business.id} disabled>{a.business.name} (you are not an admin)</option> : null}
-                      </select>
-                      <button type="submit" className="btn btn-secondary btn-sm">Move…</button>
-                    </form>
-                  </li>
-                ))}
+                {item.accounts.map((a) => <AccountRow key={a.id} account={a} tenants={tenants} />)}
               </ul>
             </div>
           </section>
         );
       })}
+
+      {statementOnly.length ? (
+        <section className="card stack" aria-labelledby="statement-h">
+          <h2 id="statement-h">Statement-only accounts</h2>
+          <p className="small muted">These have no bank connection: their transactions come from uploaded statements. They move between businesses like any account.</p>
+          <ul className="list">
+            {statementOnly.map((a) => <AccountRow key={a.id} account={a} tenants={tenants} institution={a.institutionName} />)}
+          </ul>
+        </section>
+      ) : null}
     </>
+  );
+}
+
+type Row = { id: string; name: string; mask: string | null; type: string | null; subtype: string | null; businessId: string | null; business: { id: string; name: string } | null };
+
+/** One account and the control that moves it. `institution` is named where the card around it doesn't say the bank. */
+function AccountRow({ account: a, tenants, institution }: { account: Row; tenants: readonly { id: string; name: string }[]; institution?: string | null }) {
+  return (
+    <li>
+      <div className="grow">
+        <div>{institution ? `${institution} · ` : ""}{a.name}{a.mask ? ` ••••${a.mask}` : ""}</div>
+        <div className="small muted">{a.subtype ?? a.type} · {a.business ? a.business.name : "Unassigned"}</div>
+      </div>
+      <form action={askMoveAction} className="row">
+        <input type="hidden" name="accountId" value={a.id} />
+        <select aria-label={`Business for ${a.name}`} name="to" className="input" defaultValue={a.businessId ?? ""}>
+          <option value="">Unassigned</option>
+          {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          {a.business && !tenants.some((t) => t.id === a.business!.id) ? <option value={a.business.id} disabled>{a.business.name} (you are not an admin)</option> : null}
+        </select>
+        <button type="submit" className="btn btn-secondary btn-sm">Move…</button>
+      </form>
+    </li>
   );
 }

@@ -2,6 +2,7 @@
 // One row per Zelle recipient (and per sender), with each person's payment pattern, so the owner can label
 // them STAFF / FAMILY / VENDOR / OTHER. READ-ONLY (Postgres READ ONLY transaction). Output:
 // ./probe-output/zelle-recipients.md (gitignored; it contains real names) + a console preview.
+import { institutionOf } from "../src/lib/bank-account";
 import "dotenv/config";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,7 +30,7 @@ async function main() {
       await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY");
       const { id: businessId } = await scriptTenant(tx);
       const accounts = await tx.bankAccount.findMany({ where: { businessId, included: true }, include: { plaidItem: { select: { institutionName: true } } } });
-      const label = new Map(accounts.map((a) => [a.id, `${a.plaidItem.institutionName ?? "Bank"} ••${a.mask ?? "????"}`]));
+      const label = new Map(accounts.map((a) => [a.id, `${institutionOf(a)} ••${a.mask ?? "????"}`]));
       const rows = await tx.bankTransaction.findMany({
         where: { businessId, accountId: { in: accounts.map((a) => a.id) }, pending: false, removedAt: null, supersededAt: null, rawDescription: { contains: "zelle", mode: "insensitive" } },
         select: { date: true, amountCents: true, rawDescription: true, accountId: true },

@@ -14,7 +14,7 @@ export type ReviewStatusValue = "NEEDS_REVIEW" | "AUTO" | "REVIEWED";
 
 export type StoredTxn = {
   id: string;
-  plaidTransactionId: string;
+  plaidTransactionId: string | null; // null = read from an uploaded statement
   date: string; // YYYY-MM-DD
   amountCents: number;
   raw: string;

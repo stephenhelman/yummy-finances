@@ -6,10 +6,11 @@ import { YearTableView } from "@/components/year-table";
 import { tenantPath } from "@/lib/paths";
 import { requireTenant } from "@/lib/system/request-tenant";
 import { hasPos } from "@/lib/clover/credentials";
-import { currentMonth } from "@/lib/dates";
+import { currentMonth, pickYear, yearList } from "@/lib/dates";
 import { monthLabel } from "@/lib/format";
 import { formatCents } from "@/lib/money";
 import { classificationIsReady } from "@/lib/review/gate";
+import { earliestMonth } from "@/lib/report/history";
 import { loadYear } from "@/lib/report/load-year";
 import { wording } from "@/lib/report/variant";
 
@@ -22,10 +23,8 @@ export default async function YearPage({ params, searchParams }: { params: Promi
   const { business, scope } = await requireTenant((await params).slug, "VIEWER");
   const reports = tenantPath(business.slug, "/reports");
   const sp = await searchParams;
-  const thisYear = currentMonth(new Date(), business.timezone).slice(0, 4);
-  const asked = Array.isArray(sp.year) ? sp.year[0] : sp.year;
-  const year = asked && /^20\d\d$/.test(asked) && asked <= thisYear && asked >= "2024" ? asked : thisYear;
-  const years = Array.from({ length: Number(thisYear) - 2024 + 1 }, (_, i) => String(Number(thisYear) - i));
+  const years = yearList(await earliestMonth(scope.db, business), currentMonth(new Date(), business.timezone));
+  const year = pickYear(Array.isArray(sp.year) ? sp.year[0] : sp.year, years);
 
   if (!(await classificationIsReady(scope.db, business.id))) {
     return (
@@ -44,7 +43,7 @@ export default async function YearPage({ params, searchParams }: { params: Promi
 
   return (
     <>
-      <p className="small"><Link href={reports}>All reports</Link></p>
+      <p className="small"><Link href={`${reports}?year=${year}`}>All reports</Link></p>
       <div className="row-between">
         <h1>{year} year to date</h1>
         <a className="btn btn-secondary btn-sm" href={`${reports}/year/csv?year=${year}`} download>Download CSV</a>

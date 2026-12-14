@@ -4,10 +4,11 @@ import { ClassifyForm } from "@/components/review/classify-form";
 import { CurrentClassification, LockedNote, Notice, PendingNotice, TxnDetails } from "@/components/review/txn-card";
 import { tenantPath } from "@/lib/paths";
 import { requireTenant } from "@/lib/system/request-tenant";
-import { currentMonth } from "@/lib/dates";
+import { currentMonth, monthsStarted, yearList } from "@/lib/dates";
 import { monthLabel } from "@/lib/format";
 import { formatCents } from "@/lib/money";
 import { classificationIsReady } from "@/lib/review/gate";
+import { earliestMonth } from "@/lib/report/history";
 import { choosable } from "@/lib/review/prisma-store";
 import { loadAccounts, loadCategories, loadTxnViews } from "@/lib/review/queries";
 import { chipLabel, dayLabel, filterTxns, isUnconfirmed, kindLabel } from "@/lib/review/view";
@@ -52,7 +53,10 @@ export default async function TransactionsPage({ params, searchParams }: { param
   const editId = one(sp.edit);
   const editing = editId ? rows.find((r) => r.id === editId) ?? null : null;
 
-  const months = monthOptions(cur, month);
+  // every month since this business's first, grouped by year; a month reached by its URL is offered even if it has nothing
+  const years = yearList([await earliestMonth(scope.db, business), month].filter((m): m is string => !!m).sort()[0], cur);
+  const monthGroups = years.map((year) => ({ year, months: monthsStarted(year, cur) }));
+  if (month > cur) monthGroups.unshift({ year: "Later", months: [month] });
 
   return (
     <>
@@ -64,7 +68,11 @@ export default async function TransactionsPage({ params, searchParams }: { param
           <div className="field">
             <label htmlFor="f-month">Month</label>
             <select id="f-month" name="month" className="input" defaultValue={month}>
-              {months.map((m) => <option key={m} value={m}>{monthLabel(m, true)}</option>)}
+              {monthGroups.map((g) => (
+                <optgroup key={g.year} label={g.year}>
+                  {g.months.map((m) => <option key={m} value={m}>{monthLabel(m, true)}</option>)}
+                </optgroup>
+              ))}
             </select>
           </div>
           <div className="field">
@@ -155,12 +163,4 @@ export default async function TransactionsPage({ params, searchParams }: { param
       ) : null}
     </>
   );
-}
-
-/** Months to offer: Jan of the current year through now, plus the selected one. Newest first. */
-function monthOptions(cur: string, selected: string): string[] {
-  const year = cur.slice(0, 4);
-  const set = new Set<string>([selected]);
-  for (let m = 1; m <= Number(cur.slice(5)); m++) set.add(`${year}-${String(m).padStart(2, "0")}`);
-  return [...set].sort().reverse();
 }

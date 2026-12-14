@@ -2,6 +2,7 @@
 // DRY RUN of the categorization engine over the REAL transactions in the configured database.
 // Everything is read inside a Postgres READ ONLY transaction (writes are impossible) and classified in
 // memory. Output: ./probe-output/rules-dry-run.md (gitignored; it contains real descriptors) + a console summary.
+import { institutionOf } from "../src/lib/bank-account";
 import "dotenv/config";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -46,7 +47,7 @@ async function main() {
     { timeout: 120_000, maxWait: 30_000 },
   );
 
-  const acct = new Map(data.accounts.map((a) => [a.id, { id: a.id, institution: a.plaidItem.institutionName ?? "Bank", mask: a.mask ?? "????", type: a.type ?? "" }]));
+  const acct = new Map(data.accounts.map((a) => [a.id, { id: a.id, institution: institutionOf(a), mask: a.mask ?? "????", type: a.type ?? "" }]));
   const label = (id: string) => { const a = acct.get(id)!; return `${a.institution} ••${a.mask}`; };
   const txns: TxnInput[] = data.rows.map((r) => ({ id: r.id, date: r.date.toISOString().slice(0, 10), amountCents: r.amountCents, raw: r.rawDescription, pfcPrimary: r.pfcPrimary, pfcDetailed: r.pfcDetailed, account: acct.get(r.accountId)! }));
   const byId = new Map(txns.map((t) => [t.id, t]));

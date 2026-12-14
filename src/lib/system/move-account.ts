@@ -3,7 +3,8 @@
 // is the one place that changes it.
 //
 // The rules, in the order they are checked:
-//  - only the owner of the bank login moves its accounts, and only between tenants they are OWNER or ADMIN of;
+//  - only the owner of the bank login (or of a statement-only account) moves it, and only between tenants they are OWNER or
+//    ADMIN of;
 //  - nothing moves if any of the account's rows are in a month that is LOCKED in the tenant it leaves or the one it joins
 //    (that month's report already counted them, or is about to be missing them): the answer says which months;
 //  - what a person categorized by hand is lost in the move: the person is told how many, and has to confirm that number;
@@ -12,6 +13,7 @@
 // One sync at a time per login (the same lock as syncing), so rows never arrive in the middle of a move.
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
+import { accountLockKey, ownedBy } from "@/lib/bank-account";
 import { applyRules, isFrozen } from "@/lib/rules/apply";
 import { prismaRulesStore } from "@/lib/rules/prisma-store";
 import { claimAppLock, releaseAppLock } from "@/lib/system/app-lock";
@@ -20,7 +22,7 @@ import { systemScope } from "@/lib/system/scope";
 type Tenant = { id: string; name: string };
 export type MovePlan =
   | { ok: false; reason: string }
-  | { ok: true; itemId: string; accountName: string; from: Tenant | null; to: Tenant | null; rows: number; manual: number; settlements: number };
+  | { ok: true; itemId: string | null; accountName: string; from: Tenant | null; to: Tenant | null; rows: number; manual: number; settlements: number };
 export type MoveResult =
   | { ok: false; reason: string }
   | { ok: true; rows: number; manual: number; /** the tenants whose rules could not be applied afterwards (the next sync tries again) */ rulesFailed: string[] };
@@ -48,7 +50,7 @@ async function lockedAmong(c: Db, businessId: string, months: string[]): Promise
 
 /** Looks at the move and says what it would do, or why it can't. Changes nothing. */
 export async function planMove(userId: string, accountId: string, toBusinessId: string | null, client: Db = db): Promise<MovePlan> {
-  const account = await client.bankAccount.findFirst({ where: { id: accountId, plaidItem: { ownerUserId: userId } }, include: { business: { select: { id: true, name: true } } } });
+  const account = await client.bankAccount.findFirst({ where: { id: accountId, ...ownedBy(userId) }, include: { business: { select: { id: true, name: true } } } });
   if (!account) return { ok: false, reason: "That account was not found." };
   const from: Tenant | null = account.business;
   if ((from?.id ?? null) === toBusinessId) return { ok: false, reason: "That account is already there." };
@@ -84,7 +86,7 @@ export async function moveAccount(args: { userId: string; actor: string; account
   if (!plan.ok) return plan;
   if (plan.manual !== expectManual) return { ok: false, reason: `The number of hand-categorized transactions changed from ${expectManual} to ${plan.manual}. Look again and confirm.` };
 
-  const key = `plaid-item:${plan.itemId}`;
+  const key = accountLockKey({ id: accountId, plaidItemId: plan.itemId });
   if (!(await claimAppLock(key, "10 minutes"))) return { ok: false, reason: "This bank is being synced. Try again in a minute." };
   let movedDates: string[] = [];
   try {

@@ -3,6 +3,7 @@
 // Postgres transaction set to READ ONLY, so nothing can be written even by mistake. Output goes to
 // ./probe-output/merchants.md (gitignored; it contains real merchant descriptors) and a short console summary.
 // The key normalizer here is a throwaway for exploration; it is NOT the step 14 normalizer.
+import { institutionOf } from "../src/lib/bank-account";
 import "dotenv/config";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -126,12 +127,12 @@ async function main() {
   const { business, sinceDay, accounts, rows, allCounts, clover, cloverRefunds } = loaded;
   const tz = business.timezone;
   const acctById = new Map(accounts.map((a) => [a.id, a]));
-  const label = (a: (typeof accounts)[number]) => `${a.plaidItem.institutionName ?? "Bank"} ••${a.mask ?? "????"} (${a.subtype ?? a.type ?? "?"})`;
+  const label = (a: (typeof accounts)[number]) => `${institutionOf(a)} ••${a.mask ?? "????"} (${a.subtype ?? a.type ?? "?"})`;
 
   const all: Tx[] = rows.flatMap((r) => {
     const a = acctById.get(r.accountId);
     if (!a || !a.included) return []; // INCLUDED accounts only
-    return [{ id: r.id, date: r.date.toISOString().slice(0, 10), cents: r.amountCents, raw: r.rawDescription, merchant: r.merchantName, pfcP: r.pfcPrimary, pfcD: r.pfcDetailed, acctId: r.accountId, acct: label(a), bank: a.plaidItem.institutionName ?? "Bank", type: a.type }];
+    return [{ id: r.id, date: r.date.toISOString().slice(0, 10), cents: r.amountCents, raw: r.rawDescription, merchant: r.merchantName, pfcP: r.pfcPrimary, pfcD: r.pfcDetailed, acctId: r.accountId, acct: label(a), bank: institutionOf(a), type: a.type }];
   });
   // A 12-month window touches up to 13 calendar months (partial first and current month).
   const windowMonths = new Set(Array.from({ length: 366 }, (_, i) => new Date(Date.now() - i * 86_400_000).toISOString().slice(0, 7))).size;
@@ -153,7 +154,7 @@ async function main() {
     const w = all.filter((t) => t.acctId === a.id);
     const o = w.filter((t) => t.cents > 0), i = w.filter((t) => t.cents < 0);
     return [
-      cell(a.plaidItem.institutionName), cell(a.name), a.mask ?? "", `${a.type ?? ""}/${a.subtype ?? ""}`, a.included ? "yes" : "no",
+      cell(institutionOf(a)), cell(a.name), a.mask ?? "", `${a.type ?? ""}/${a.subtype ?? ""}`, a.included ? "yes" : "no",
       c?._count ?? 0, c?._min.date?.toISOString().slice(0, 10) ?? "", c?._max.date?.toISOString().slice(0, 10) ?? "",
       a.included ? `${o.length} / ${usd(o.reduce((s, t) => s + t.cents, 0))}` : "(excluded)", a.included ? `${i.length} / ${usd(-i.reduce((s, t) => s + t.cents, 0))}` : "(excluded)",
     ];

@@ -85,7 +85,7 @@ async function main() {
       return r.outcome === "synced" ? r : (undefined as never);
     };
     // the seeded shop rows are on the shop's account; the plaid id of the seeded account is acct-shop
-    ids.shop = (await client.bankAccount.findUniqueOrThrow({ where: { id: shop.accountId } })).plaidAccountId;
+    ids.shop = (await client.bankAccount.findUniqueOrThrow({ where: { id: shop.accountId } })).plaidAccountId!;
     page = {
       added: [txn("s-add", ids.shop, 5), txn("o-add", ids.split, 7), txn("f-add", ids.float, 9), txn("o-pend", ids.split, 11, { pending: true, date: `${MONTH}-21` })],
       modified: [txn("txn-shop-0", ids.shop, 99)],
@@ -177,7 +177,42 @@ async function main() {
     assert.equal((await after(ruled.id)).businessId, null);
     assert.equal(await client.bankTransaction.count({ where: { businessId: null, accountId: mover.id } }), 2);
 
+    // ---- statement-only accounts: no bank login; owned by a person, moved like any account, invisible to anyone else
+    const savings = await client.bankAccount.create({ data: { businessId: other.id, ownerUserId: ann.id, institutionName: "Bank of America", name: "Old savings", mask: "5555", type: "depository", subtype: "savings", included: true } });
+    const line = (n: number) => client.bankTransaction.create({ data: { businessId: other.id, accountId: savings.id, source: "STATEMENT", statementLineId: `line-${n}`, date: new Date(`2026-01-1${n}T00:00:00Z`), amountCents: 500 + n, rawDescription: "ACME SUPPLY CO" } });
+    const first1 = await line(1);
+    await line(2); // two statement rows have no Plaid id: that is not a duplicate
+    assert.deepEqual((await mine.statementAccounts()).map((a) => [a.id, a.business?.id]), [[savings.id, other.id]]);
+    assert.deepEqual(await userBanks(stranger.id, client).statementAccounts(), []);
+    assert.deepEqual(await planMove(stranger.id, savings.id, shop.id, client), { ok: false, reason: "That account was not found." });
+    await assert.rejects(planMove("", savings.id, shop.id, client), /needs a userId/);
+    const savingsPlan = await planMove(ann.id, savings.id, shop.id, client);
+    assert.deepEqual(savingsPlan.ok && [savingsPlan.itemId, savingsPlan.rows], [null, 2]);
+    // January is locked for neither (only MONTH is): it moves, under its own lock, and the target's rules file it
+    assert.deepEqual(await moveAccount({ userId: ann.id, actor: "ann@example.test", accountId: savings.id, toBusinessId: shop.id, expectManual: 0 }, client), { ok: true, rows: 2, manual: 0, rulesFailed: [] });
+    const arrived = await client.bankTransaction.findUniqueOrThrow({ where: { id: first1.id } });
+    assert.deepEqual([arrived.businessId, arrived.categoryId, arrived.source], [shop.id, shop.categoryId, "STATEMENT"]);
+    assert.ok(await client.appLock.findUnique({ where: { key: `bank-account:${savings.id}` } }));
+    // the screens name the bank from the account itself
+    const { loadTxnViews, loadAccounts } = await import("../src/lib/review/queries");
+    const views = await loadTxnViews(shopScope.db, shop.id, { month: "2026-01" });
+    assert.deepEqual([...new Set(views.map((v) => v.account))], ["Bank of America ••5555"]);
+    assert.ok((await loadAccounts(shopScope.db, shop.id)).some((a) => a.label === "Bank of America ••5555"));
+    // a tenant with only this account has no bank login to see
+    assert.equal((await shopScope.banks.listWithAccounts("sandbox")).some((i) => i.accounts.some((a) => a.id === savings.id)), false);
+
     // ---- the database's own refusals (last: each one costs the connection)
+    const shape = { businessId: null, name: "Bad", type: "depository" };
+    await refusedByDb(client, client.bankAccount.create({ data: shape }), "an account with neither a login nor an owner", /plaid_or_statement|violates check/);
+    await refusedByDb(client, client.bankAccount.create({ data: { ...shape, ownerUserId: ann.id } }), "a statement account with no bank name", /plaid_or_statement|violates check/);
+    await refusedByDb(client, client.bankAccount.create({ data: { ...shape, plaidItemId: item.id, plaidAccountId: "acct-mixed", ownerUserId: ann.id } }), "a Plaid account with an owner of its own", /plaid_or_statement|violates check/);
+    await refusedByDb(client, client.bankAccount.create({ data: { ...shape, plaidItemId: item.id } }), "a login without a Plaid id", /plaid_or_statement|violates check/);
+    const row = { businessId: shop.id, accountId: savings.id, date: new Date(`2026-01-02T00:00:00Z`), amountCents: 1, rawDescription: "X" };
+    await refusedByDb(client, client.bankTransaction.create({ data: row }), "a Plaid row with no Plaid id", /source_identity|violates check/);
+    await refusedByDb(client, client.bankTransaction.create({ data: { ...row, source: "STATEMENT" } }), "a statement row with no line", /source_identity|violates check/);
+    await refusedByDb(client, client.bankTransaction.create({ data: { ...row, source: "STATEMENT", statementLineId: "line-x", plaidTransactionId: "bad-both" } }), "a row with both identities", /source_identity|violates check/);
+    await refusedByDb(client, client.bankTransaction.create({ data: { ...row, source: "STATEMENT", statementLineId: "line-x", pending: true } }), "a pending statement row", /source_identity|violates check/);
+    await refusedByDb(client, client.bankTransaction.create({ data: { ...row, source: "STATEMENT", statementLineId: "line-1" } }), "one statement line twice", /statementLineId|Unique/i);
     const acct = await client.bankAccount.findUniqueOrThrow({ where: { id: floating.id } });
     await refusedByDb(client, client.bankTransaction.create({ data: { businessId: null, accountId: acct.id, plaidTransactionId: "bad-1", date: new Date(`${MONTH}-02T00:00:00Z`), amountCents: 1, rawDescription: "X", categoryId: other.categoryId } }), "an unassigned row with a category", /unassigned_is_blank|violates check/);
     await refusedByDb(client, client.bankTransaction.create({ data: { businessId: shop.id, accountId: acct.id, plaidTransactionId: "bad-2", date: new Date(`${MONTH}-02T00:00:00Z`), amountCents: 1, rawDescription: "X" } }), "a row in a tenant other than its account's", /follows its account|account/);

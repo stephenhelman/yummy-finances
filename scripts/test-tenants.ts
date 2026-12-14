@@ -54,6 +54,7 @@ function staticScans() {
   const exempt = new Set([
     "rehearse-rotation.ts", // re-encrypts every tenant's tokens: the key is shared
     "plaid-sandbox-oauth.ts", // no database
+    "mask-statement.ts", // no database: reads one PDF
     "predeploy-check.ts", // checks the database as a whole
   ]);
   const missing = readdirSync("scripts")

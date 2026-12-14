@@ -44,3 +44,6 @@ next-env.d.ts
 
 # Clover probe output (contains real, redacted-but-sensitive-adjacent data)
 /probe-output
+
+# Real bank and card statements, and anything made from them. Never commit.
+/private-statements/

@@ -24,6 +24,7 @@ const rulesFromDb: RuleDef[] = dbRules.map((r) => rowToDef(r, nameById));
 
 // ---- a row that serves both the rules store and the sync store ----------------------------------------
 type Row = StoredTxn & {
+  plaidTransactionId: string; // every row here is a Plaid row
   pending: boolean;
   removedAt: Date | null;
   supersededAt: Date | null;

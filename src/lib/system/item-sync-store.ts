@@ -18,7 +18,8 @@ export function itemSyncStore(itemId: string, refresh: () => Promise<void>, clie
   return {
     async accounts() {
       const rows = await client.bankAccount.findMany({ where: ofItem, select: { id: true, plaidAccountId: true, businessId: true } });
-      return new Map(rows.map((r) => [r.plaidAccountId, { id: r.id, businessId: r.businessId }]));
+      // every account of a login has a Plaid id (database check)
+      return new Map(rows.map((r) => [r.plaidAccountId!, { id: r.id, businessId: r.businessId }]));
     },
     refreshAccounts: refresh,
     async timezoneOf(businessId) {
@@ -29,9 +30,10 @@ export function itemSyncStore(itemId: string, refresh: () => Promise<void>, clie
       for (const part of chunks(ids, 1000)) {
         const rows = await client.bankTransaction.findMany({ where: { plaidTransactionId: { in: part }, account: ofItem }, include: { account: { select: { plaidAccountId: true } } } });
         for (const r of rows) {
-          out.set(r.plaidTransactionId, {
-            plaidTransactionId: r.plaidTransactionId,
-            accountPlaidId: r.account.plaidAccountId,
+          // asked for by Plaid id, on a login's own account: both ids are there
+          out.set(r.plaidTransactionId!, {
+            plaidTransactionId: r.plaidTransactionId!,
+            accountPlaidId: r.account.plaidAccountId!,
             pendingTransactionId: r.pendingTransactionId,
             pending: r.pending,
             date: toDay(r.date),

@@ -40,7 +40,7 @@ export default async function ReportMonthPage({ params, searchParams }: { params
 
   return (
     <>
-      <p className="small"><Link href={reports}>All reports</Link></p>
+      <p className="small"><Link href={`${reports}?year=${month.slice(0, 4)}`}>All reports</Link></p>
       <div className="row-between">
         <h1>{monthLabel(month, true)}</h1>
         {personal ? null : <span className={`badge ${status === "LOCKED" ? "badge-ok" : "badge-warn"}`}>{status === "LOCKED" ? "Locked" : "Draft"}</span>}

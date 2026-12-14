@@ -10,7 +10,7 @@ import { classificationIsReady } from "@/lib/review/gate";
 import { choosable, prismaClassifyStore } from "@/lib/review/prisma-store";
 import { loadCategories, loadTxnViews } from "@/lib/review/queries";
 import { describeUndo } from "@/lib/review/service";
-import { monthCounts, pickNext, queueSince, reviewMonth, reviewQueue } from "@/lib/review/view";
+import { monthCounts, pickNext, reviewMonth, reviewQueue, reviewYear } from "@/lib/review/view";
 import { formatCents } from "@/lib/money";
 import { undoAction } from "./actions";
 
@@ -36,20 +36,31 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
   const [all, every] = await Promise.all([loadTxnViews(scope.db, business.id, { reviewOnly: true }), loadCategories(scope.db, business.id)]);
   const categories = choosable(every, business.incomeSource);
   const cur = currentMonth(new Date(), business.timezone);
-  const queue = reviewQueue(all, queueSince(cur));
+  const { year, years, queue } = reviewYear(reviewQueue(all), { year: one(sp.year), month: one(sp.month) }, cur);
   const counts = monthCounts(queue);
-  const month = reviewMonth(counts, one(sp.month), cur);
+  const month = reviewMonth(counts, one(sp.month), year === cur.slice(0, 4) ? cur : `${year}-12`);
   const items = queue.filter((t) => t.month === month);
   const txn = pickNext(items, one(sp.after));
   const undo = await describeUndo(prismaClassifyStore(scope.db, business.id, actor));
   const here = tenantPath(business.slug, `/review?month=${month}`);
   const otherMonth = counts.find((c) => c.month !== month);
   const chips = counts.some((c) => c.month === month) ? counts : [{ month, count: 0, cents: 0 }, ...counts];
+  const otherYear = years.find((y) => y.year !== year && y.count > 0);
 
   return (
     <>
       <h1>Review</h1>
       <Notice notice={one(sp.notice)} error={one(sp.error)} />
+
+      {years.length > 1 ? (
+        <nav className="chips" aria-label="Year">
+          {years.map((y) => (
+            <Link key={y.year} href={tenantPath(business.slug, `/review?year=${y.year}`)} className="chip-link" aria-current={y.year === year ? "page" : undefined}>
+              {y.year} <span className="num">{y.count}</span>
+            </Link>
+          ))}
+        </nav>
+      ) : null}
 
       {chips.length ? (
         <nav className="chips" aria-label="Month">
@@ -93,6 +104,12 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
             <p>
               <Link href={tenantPath(business.slug, `/review?month=${otherMonth.month}`)} className="btn btn-primary">
                 Go to {monthLabel(otherMonth.month)} ({otherMonth.count} left, {formatCents(otherMonth.cents)})
+              </Link>
+            </p>
+          ) : otherYear ? (
+            <p>
+              <Link href={tenantPath(business.slug, `/review?year=${otherYear.year}`)} className="btn btn-primary">
+                Go to {otherYear.year} ({otherYear.count} left)
               </Link>
             </p>
           ) : null}

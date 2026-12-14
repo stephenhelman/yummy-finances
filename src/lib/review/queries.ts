@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@/generated/prisma/client";
+import { institutionOf } from "@/lib/bank-account";
 import { KINDS, type Kind } from "@/lib/rules/types";
 import { summarizeRecipients, type RecipientRow, type ZelleItem } from "@/lib/rules/zelle";
 import { isFrozen } from "@/lib/rules/apply";
@@ -41,7 +42,7 @@ export async function loadTxnViews(client: Client, businessId: string, opts: Loa
       {
         id: r.id, date: day(r.date), amountCents: r.amountCents, raw: r.rawDescription, normalizedMerchant: r.normalizedMerchant,
         pfcPrimary: r.pfcPrimary, pfcDetailed: r.pfcDetailed,
-        account: { id: r.accountId, institution: r.account.plaidItem.institutionName ?? "Bank", mask: r.account.mask ?? "" },
+        account: { id: r.accountId, institution: institutionOf(r.account), mask: r.account.mask ?? "" },
         kind: r.kind && KIND_SET.has(r.kind) ? (r.kind as Kind) : null, categoryId: r.categoryId, categorySource: r.categorySource,
         reviewStatus: r.reviewStatus, confirmed: r.confirmed, isLate: r.isLate, adjustmentMonth: r.adjustmentMonth,
       },
@@ -57,7 +58,7 @@ function nextMonthStart(month: string): Date {
 
 export async function loadAccounts(client: Client, businessId: string) {
   const rows = await client.bankAccount.findMany({ where: { businessId, included: true }, include: { plaidItem: { select: { institutionName: true } } }, orderBy: { createdAt: "asc" } });
-  return rows.map((a) => ({ id: a.id, label: `${a.plaidItem.institutionName ?? "Bank"} ••${a.mask ?? "????"}` }));
+  return rows.map((a) => ({ id: a.id, label: `${institutionOf(a)} ••${a.mask ?? "????"}` }));
 }
 
 export async function loadCategories(client: Client, businessId: string) {
@@ -117,12 +118,12 @@ export async function loadPeople(client: Client, businessId: string): Promise<{ 
   const [txns, rules, cats] = await Promise.all([
     client.bankTransaction.findMany({
       where: { businessId, pending: false, removedAt: null, supersededAt: null, account: { included: true }, rawDescription: { contains: "zelle", mode: "insensitive" } },
-      select: { date: true, amountCents: true, rawDescription: true, account: { select: { mask: true, plaidItem: { select: { institutionName: true } } } } },
+      select: { date: true, amountCents: true, rawDescription: true, account: { select: { mask: true, institutionName: true, plaidItem: { select: { institutionName: true } } } } },
     }),
     client.rule.findMany({ where: { businessId, key: { startsWith: "zelle:" }, active: true } }),
     client.category.findMany({ where: { businessId }, select: { id: true, name: true } }),
   ]);
-  const items: ZelleItem[] = txns.map((t) => ({ raw: t.rawDescription, date: day(t.date), cents: t.amountCents, account: `${t.account.plaidItem.institutionName ?? "Bank"} ••${t.account.mask ?? "????"}` }));
+  const items: ZelleItem[] = txns.map((t) => ({ raw: t.rawDescription, date: day(t.date), cents: t.amountCents, account: `${institutionOf(t.account)} ••${t.account.mask ?? "????"}` }));
   const catName = new Map(cats.map((c) => [c.id, c.name]));
   const byKey = new Map(rules.map((r) => [r.key, r]));
 

@@ -109,6 +109,11 @@ enum CategorySource {
   MANUAL // a person chose it: automation never overwrites it
 }
 
+enum TransactionSource {
+  PLAID
+  STATEMENT // read from an uploaded bank or card statement
+}
+
 enum SettlementMatchStatus {
   MATCHED
   NEEDS_REVIEW
@@ -159,8 +164,9 @@ model User {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  memberships Membership[]
-  plaidItems  PlaidItem[]
+  memberships       Membership[]
+  plaidItems        PlaidItem[]
+  statementAccounts BankAccount[]
 }
 
 model Membership {
@@ -272,9 +278,14 @@ model BankAccount {
   // whose books this account is in; null = unassigned (nobody's). Chosen on /banks, per account
   businessId        String?
   business          Business? @relation(fields: [businessId], references: [id], onDelete: Restrict)
-  plaidItemId       String
-  plaidItem         PlaidItem @relation(fields: [plaidItemId], references: [id], onDelete: Restrict)
-  plaidAccountId    String    @unique
+  // Two shapes (database check). A Plaid account has a login and a Plaid id, and takes its bank and owner from the login.
+  // A statement-only account has neither: it names its bank and its owner itself. Read the bank with institutionOf().
+  plaidItemId       String?
+  plaidItem         PlaidItem? @relation(fields: [plaidItemId], references: [id], onDelete: Restrict)
+  plaidAccountId    String?   @unique
+  institutionName   String?
+  ownerUserId       String?
+  ownerUser         User?     @relation(fields: [ownerUserId], references: [id], onDelete: Restrict)
   name              String
   mask              String?
   type              String?
@@ -292,6 +303,7 @@ model BankAccount {
 
   @@unique([businessId, id]) // target of the tenant-matching foreign keys
   @@index([businessId])
+  @@index([ownerUserId])
 }
 
 // An editable, ordered list of report groups ("Sales/Food", "Other Direct Selling", "Other", "Personal"). A category with no
@@ -384,7 +396,10 @@ model BankTransaction {
   accountId            String
   account              BankAccount      @relation(fields: [accountId], references: [id], onDelete: Restrict)
   tenantAccount        BankAccount?     @relation("tenantAccount", fields: [businessId, accountId], references: [businessId, id], onDelete: Restrict, onUpdate: Cascade)
-  plaidTransactionId   String           @unique
+  // Each source has its own identity and only that one (database check)
+  source               TransactionSource @default(PLAID)
+  plaidTransactionId   String?          @unique
+  statementLineId      String?          @unique // the uploaded statement line it was read from
   pendingTransactionId String? // on a posted row: the pending row it replaces
   pending              Boolean          @default(false)
   date                 DateTime         @db.Date // Plaid posted/pending date
@@ -619,7 +634,7 @@ model AuditLog {
 // A short-lived lock on something that isn't one tenant's: a bank login being synced, a person connecting a bank.
 // (A tenant's own jobs lock in JobRun.) src/lib/system/app-lock.ts
 model AppLock {
-  key        String    @id // "plaid-item:<id>", "plaid-link:<userId>", "plaid-exchange:<userId>"
+  key        String    @id // "plaid-item:<id>", "bank-account:<id>" (no login), "plaid-link:<userId>", "plaid-exchange:<userId>"
   startedAt  DateTime  @default(now())
   finishedAt DateTime?
 }

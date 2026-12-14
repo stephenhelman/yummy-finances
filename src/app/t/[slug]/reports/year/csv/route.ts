@@ -1,6 +1,7 @@
 import { requireTenantApi } from "@/lib/system/request-tenant";
-import { currentMonth } from "@/lib/dates";
+import { currentMonth, pickYear, yearList } from "@/lib/dates";
 import { classificationIsReady } from "@/lib/review/gate";
+import { earliestMonth } from "@/lib/report/history";
 import { loadYear } from "@/lib/report/load-year";
 import { toCsv } from "@/lib/report/year";
 
@@ -12,9 +13,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   if (access instanceof Response) return access;
   const { business, scope } = access;
   if (!(await classificationIsReady(scope.db, business.id))) return new Response("Transactions haven't been categorized yet.", { status: 409 });
-  const thisYear = currentMonth(new Date(), business.timezone).slice(0, 4);
-  const asked = new URL(request.url).searchParams.get("year");
-  const year = asked && /^20\d\d$/.test(asked) && asked <= thisYear && asked >= "2024" ? asked : thisYear;
+  const years = yearList(await earliestMonth(scope.db, business), currentMonth(new Date(), business.timezone));
+  const year = pickYear(new URL(request.url).searchParams.get("year") ?? undefined, years);
   const { table } = await loadYear(scope.db, business, year);
   return new Response(toCsv(table), {
     headers: {

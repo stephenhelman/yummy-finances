@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
+import { institutionOf } from "@/lib/bank-account";
 import type { RuleRow } from "@/lib/rules/convert";
 import { prismaRulesStore } from "@/lib/rules/prisma-store";
 import type { StoredTxn } from "@/lib/rules/apply";
@@ -51,7 +52,7 @@ export function prismaClassifyStore(client: Client, businessId: string, actor: s
       return {
         id: r.id, plaidTransactionId: r.plaidTransactionId, date: day(r.date), amountCents: r.amountCents, raw: r.rawDescription,
         pfcPrimary: r.pfcPrimary, pfcDetailed: r.pfcDetailed,
-        account: { id: r.accountId, institution: r.account.plaidItem.institutionName ?? "Bank", mask: r.account.mask ?? "", type: r.account.type ?? "" },
+        account: { id: r.accountId, institution: institutionOf(r.account), mask: r.account.mask ?? "", type: r.account.type ?? "" },
         kind: asKind(r.kind), categoryId: r.categoryId, categorySource: r.categorySource, ruleId: r.ruleId, pairId: r.pairId,
         reviewStatus: r.reviewStatus, confirmed: r.confirmed, normalizedMerchant: r.normalizedMerchant, isLate: r.isLate, adjustmentMonth: r.adjustmentMonth,
       } satisfies StoredTxn;

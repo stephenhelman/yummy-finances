@@ -1,5 +1,5 @@
-// One person's bank logins, for /banks. Only the login's owner sees or changes it, and everything here is limited by that
-// person's id. Moving an account to another tenant is move-account.ts.
+// One person's bank logins and statement-only accounts, for /banks. Only their owner sees or changes them, and everything here
+// is limited by that person's id. Moving an account to another tenant is move-account.ts.
 import type { PrismaClient } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { itemOps, type NewAccount } from "@/lib/system/bank-items";
@@ -16,6 +16,9 @@ export function userBanks(userId: string, client: PrismaClient = db) {
     userId,
     ...itemOps(limit, true, "bank connections", client),
     list: (env?: string) => client.plaidItem.findMany({ where: { ...limit, environment: env }, orderBy: { createdAt: "asc" } }),
+    /** This person's accounts that have no bank login: filled from uploaded statements. They belong to no Plaid environment. */
+    statementAccounts: () =>
+      client.bankAccount.findMany({ where: { ...limit, plaidItemId: null }, orderBy: [{ institutionName: "asc" }, { name: "asc" }], include: { business: { select: { id: true, slug: true, name: true } } } }),
     /** Every account of each login, with the tenant it is in. */
     listWithAccounts: (env: string) =>
       client.plaidItem.findMany({

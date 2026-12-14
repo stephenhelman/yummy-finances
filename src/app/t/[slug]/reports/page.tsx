@@ -3,10 +3,11 @@ import Link from "next/link";
 import { Notice, PendingNotice } from "@/components/review/txn-card";
 import { tenantPath } from "@/lib/paths";
 import { requireTenant } from "@/lib/system/request-tenant";
-import { currentMonth } from "@/lib/dates";
+import { currentMonth, monthsStarted, pickYear, yearList } from "@/lib/dates";
 import { monthLabel } from "@/lib/format";
 import { hasPos } from "@/lib/clover/credentials";
 import { classificationIsReady } from "@/lib/review/gate";
+import { earliestMonth } from "@/lib/report/history";
 import { variantOf, wording } from "@/lib/report/variant";
 import { setSalesTaxInRevenueAction } from "./actions";
 
@@ -31,8 +32,9 @@ export default async function ReportsPage({ params, searchParams }: { params: Pr
   const personal = business.type === "PERSONAL";
   const w = wording(variantOf(business));
   const pos = business.incomeSource === "POS" && (await hasPos(scope.db, business));
-  const year = cur.slice(0, 4);
-  const months = Array.from({ length: Number(cur.slice(5)) }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`).reverse();
+  const years = yearList(await earliestMonth(scope.db, business), cur);
+  const year = pickYear(one(sp.year), years);
+  const months = monthsStarted(year, cur);
   const snaps = new Map((await scope.db.monthSnapshot.findMany({ where: { businessId: business.id, month: { in: months } }, select: { month: true, status: true } })).map((s) => [s.month, s.status]));
 
   return (
@@ -41,9 +43,19 @@ export default async function ReportsPage({ params, searchParams }: { params: Pr
       <Notice notice={one(sp.notice)} error={one(sp.error)} />
       <p className="muted">{personal ? `${w.title}, month by month.` : "The profit and loss as your accountant lays it out. Months that aren\u2019t locked are drafts and can still change."}</p>
 
-      <Link href={`${here}/year`} className="card year-link">
+      {years.length > 1 ? (
+        <form method="get" className="row" role="search">
+          <label htmlFor="y" className="small muted">Year</label>
+          <select id="y" name="year" className="input yr-select" defaultValue={year}>
+            {years.map((y) => <option key={y} value={y}>{y}</option>)}
+          </select>
+          <button type="submit" className="btn btn-secondary btn-sm">Show</button>
+        </form>
+      ) : null}
+
+      <Link href={`${here}/year?year=${year}`} className="card year-link">
         <span className="txn-main">
-          <span className="txn-merchant">{year} year to date</span>
+          <span className="txn-merchant">{year === cur.slice(0, 4) ? `${year} year to date` : `${year}, full year`}</span>
           <span className="small muted">Every month side by side and a trend chart{personal ? "" : ", with ratios"}</span>
         </span>
         <span className="btn btn-secondary btn-sm">Open</span>
@@ -87,7 +99,7 @@ export default async function ReportsPage({ params, searchParams }: { params: Pr
             Net Income is the same either way. Locked months don&rsquo;t change.
           </p>
           <form action={setSalesTaxInRevenueAction.bind(null, business.slug)}>
-            <input type="hidden" name="returnTo" value={here} />
+            <input type="hidden" name="returnTo" value={year === cur.slice(0, 4) ? here : `${here}?year=${year}`} />
             <input type="hidden" name="value" value={business.salesTaxInRevenue ? "0" : "1"} />
             <button type="submit" className="btn btn-secondary">{business.salesTaxInRevenue ? "Leave tax out of revenue" : "Include tax in revenue"}</button>
           </form>

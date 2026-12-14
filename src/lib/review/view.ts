@@ -83,12 +83,27 @@ export function viewOf(
 /** Newest first, ties by id, so the order is stable between requests. */
 export const byNewest = (a: Pick<TxnView, "date" | "id">, b: Pick<TxnView, "date" | "id">) => (a.date === b.date ? a.id.localeCompare(b.id) : a.date < b.date ? 1 : -1);
 
-/** The first month the review queue covers: January of the year of `month` (earlier years are out of scope). */
+/** January of the year of `month`: where the dashboard card and the nav badge start counting. Older years are on Review. */
 export const queueSince = (month: string): string => `${month.slice(0, 4)}-01`;
 
 /** Rows a person can still act on: waiting for review, not in a locked month, and (when `since` is given) not before it. */
 export const reviewQueue = (all: readonly TxnView[], since?: string): TxnView[] =>
   all.filter((t) => t.reviewStatus === "NEEDS_REVIEW" && !t.locked && (!since || t.month >= since)).sort(byNewest);
+
+/**
+ * The Review screen shows one year at a time: the year of the asked-for month, else the asked-for year, else this one.
+ * `years` lists every year with something to review (and this year), newest first, with how much is left in each.
+ */
+export function reviewYear(all: readonly TxnView[], asked: { year?: string; month?: string }, cur: string): { year: string; years: { year: string; count: number }[]; queue: TxnView[] } {
+  const counts = new Map<string, number>([[cur.slice(0, 4), 0]]);
+  for (const t of all) counts.set(t.month.slice(0, 4), (counts.get(t.month.slice(0, 4)) ?? 0) + 1);
+  const wanted = asked.month && /^\d{4}-\d{2}$/.test(asked.month) ? asked.month.slice(0, 4) : asked.year;
+  // a past year stays selected when its last item was just classified, though it has nothing left to count
+  const year = wanted && /^20\d\d$/.test(wanted) && wanted <= cur.slice(0, 4) ? wanted : cur.slice(0, 4);
+  if (!counts.has(year)) counts.set(year, 0);
+  const years = [...counts].map(([y, count]) => ({ year: y, count })).sort((a, b) => b.year.localeCompare(a.year));
+  return { year, years, queue: all.filter((t) => t.month.startsWith(year)) };
+}
 
 export type MonthCount = { month: string; count: number; cents: number };
 

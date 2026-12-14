@@ -160,8 +160,8 @@ async function main() {
 
     // ---- bank connections: an Item with none of this tenant's accounts is no id at all
     const { checkItemHealth, refreshAccounts, completeReconnect, createUpdateLinkToken } = await import("../src/lib/plaid");
-    const theirItem = (await client.bankAccount.findFirstOrThrow({ where: { businessId: other.id } })).plaidItemId;
-    const myItem = (await client.bankAccount.findFirstOrThrow({ where: { businessId: shop.id } })).plaidItemId;
+    const theirItem = (await client.bankAccount.findFirstOrThrow({ where: { businessId: other.id } })).plaidItemId!;
+    const myItem = (await client.bankAccount.findFirstOrThrow({ where: { businessId: shop.id } })).plaidItemId!;
     for (const attempt of [
       () => checkItemHealth(shopScope.banks, theirItem),
       () => refreshAccounts(shopScope.banks, theirItem),

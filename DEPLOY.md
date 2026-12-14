@@ -462,3 +462,16 @@ Accounts, not bank logins, now belong to a business; a bank login belongs to a p
 4. **The shop's accounts stay assigned to the shop.** Check `/banks` as the person who connected them. A login with no recorded owner cannot be managed there (reconnect, health check, moving accounts): run the bootstrap (`bootstrap-tenants --force`) to record owners first.
 5. **Plaid OAuth:** the redirect URI is unchanged (`/plaid/oauth`); the page now returns to `/banks`.
 6. Moving an account is refused if any of its rows is in a month locked for the business it leaves or the one it joins. It asks for confirmation when hand-made categorizations would be lost; the rows arrive uncategorized and the target's rules apply.
+
+## Statement uploads, part 1: years, accounts without Plaid, row source
+
+Two migrations: `20261215000000_statement_only_accounts` and `20261216000000_transaction_source`. No row changes. The app
+that is already deployed keeps working against the migrated database, so migrate first, then deploy. The new app does not
+work without them.
+
+1. Take a Neon snapshot of production.
+2. `npm run db:status -- --target prod` should list exactly those two, then `npm run db:deploy -- --target prod`.
+3. Deploy, then run the preflight (step 5).
+4. Check that Review, Transactions and Reports offer earlier years, and that My banks looks as before.
+
+Rolling the app back is safe: nothing creates a statement-only account or a statement row yet.

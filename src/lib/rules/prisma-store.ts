@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
+import { institutionOf } from "@/lib/bank-account";
 import type { RulesStore, StoredTxn, Patch } from "@/lib/rules/apply";
 import { defToRow, mergeForUpsert, rowToDef, type RuleRow } from "@/lib/rules/convert";
 import { KINDS, type Kind, type RuleDef } from "@/lib/rules/types";
@@ -50,7 +51,7 @@ export function prismaRulesStore(client: Client, businessId: string): RulesStore
         raw: r.rawDescription,
         pfcPrimary: r.pfcPrimary,
         pfcDetailed: r.pfcDetailed,
-        account: { id: r.accountId, institution: r.account.plaidItem.institutionName ?? "Bank", mask: r.account.mask ?? "", type: r.account.type ?? "" },
+        account: { id: r.accountId, institution: institutionOf(r.account), mask: r.account.mask ?? "", type: r.account.type ?? "" },
         kind: asKind(r.kind),
         categoryId: r.categoryId,
         categorySource: r.categorySource,
