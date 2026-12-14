@@ -5,7 +5,7 @@ import { PlaidItemUnusableError, unlockItemToken } from "@/lib/plaid-item";
 import { resolvePlaidEnv } from "@/lib/plaid-config";
 import { RECONNECT_STATUSES } from "@/lib/plaid-health";
 import { requireUser } from "@/lib/system/request-user";
-import { askMoveAction } from "./actions";
+import { addStatementAccountAction, askMoveAction } from "./actions";
 import { CheckHealthButton, ConnectButton } from "./connect-button";
 
 export const metadata: Metadata = { title: "My banks" };
@@ -104,6 +104,30 @@ export default async function BanksPage({ searchParams }: { searchParams: Promis
           <ul className="list">
             {statementOnly.map((a) => <AccountRow key={a.id} account={a} tenants={tenants} institution={a.institutionName} />)}
           </ul>
+        </section>
+      ) : null}
+
+      {tenants.length ? (
+        <section className="card stack" aria-labelledby="add-h">
+          <h2 id="add-h">Add a statement-only account</h2>
+          <p className="small muted">For an account you won&rsquo;t connect to the bank. If you connect it later, with the same last four digits, it keeps its history.</p>
+          <form action={addStatementAccountAction} className="stack">
+            <select aria-label="Bank" name="institution" className="input" required>
+              <option value="Bank of America">Bank of America</option>
+              <option value="Chase">Chase</option>
+            </select>
+            <select aria-label="Kind of account" name="kind" className="input" required>
+              <option value="checking">Checking</option>
+              <option value="savings">Savings</option>
+              <option value="credit card">Credit card</option>
+            </select>
+            <input aria-label="Name" name="name" className="input" placeholder="Name, e.g. Savings" required maxLength={60} />
+            <input aria-label="Last four digits" name="mask" className="input" placeholder="Last 4 digits" required inputMode="numeric" pattern="\d{4}" maxLength={4} />
+            <select aria-label="Business" name="businessId" className="input" required>
+              {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+            <div><button type="submit" className="btn btn-secondary">Add account</button></div>
+          </form>
         </section>
       ) : null}
     </>

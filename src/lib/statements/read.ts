@@ -5,9 +5,13 @@ import { extractItems } from "@/lib/statements/extract";
 import { UnknownFormat, type ParsedStatement } from "@/lib/statements/types";
 
 export async function readStatement(pdf: Uint8Array): Promise<ParsedStatement> {
-  const doc = await extractItems(pdf);
+  return (await readStatementFile(pdf)).statement;
+}
+
+export async function readStatementFile(pdf: Uint8Array, maxPages?: number): Promise<{ statement: ParsedStatement; pageCount: number }> {
+  const doc = await extractItems(pdf, maxPages);
   if (!doc.items.length) throw new UnknownFormat("No text in this PDF: it looks like a scan.");
-  if (isBoaChecking(doc)) return parseBoaChecking(doc);
-  if (isChaseCard(doc)) return parseChaseCard(doc);
-  throw new UnknownFormat("Not a statement format this app can read.");
+  const parse = isBoaChecking(doc) ? parseBoaChecking : isChaseCard(doc) ? parseChaseCard : null;
+  if (!parse) throw new UnknownFormat("Not a statement format this app can read.");
+  return { statement: parse(doc), pageCount: doc.pages.length };
 }

@@ -184,7 +184,9 @@ async function main() {
     // release: it writes classification, and runs before the "backfill complete" marker exists) are the known accessors
     // tenant-db.ts only names models (it limits queries other code makes); it reads nothing itself
     // report/history.ts reads only the date of the first row, to bound the year pickers
-    const allowed = (rel: string) => rel.startsWith("src/lib/rules/") || rel === "src/lib/plaid/sync.ts" || rel === "src/lib/report/mapping-store.ts" || rel === "src/lib/system/tenant-db.ts" || rel === "src/lib/system/item-sync-store.ts" || rel === "src/lib/system/move-account.ts" || rel === "src/lib/report/history.ts";
+    // statements/service.ts and coverage-load.ts read dates, amounts and descriptions of raw rows (and count hand-made picks
+    // before a delete): nothing they show comes from a category
+    const allowed = (rel: string) => rel.startsWith("src/lib/rules/") || rel === "src/lib/plaid/sync.ts" || rel === "src/lib/report/mapping-store.ts" || rel === "src/lib/system/tenant-db.ts" || rel === "src/lib/system/item-sync-store.ts" || rel === "src/lib/system/move-account.ts" || rel === "src/lib/report/history.ts" || rel === "src/lib/statements/service.ts" || rel === "src/lib/statements/coverage-load.ts";
     const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => { const p = join(dir, f); return statSync(p).isDirectory() ? (f === "generated" || f === "node_modules" ? [] : walk(p)) : /\.(ts|tsx)$/.test(f) ? [p] : []; });
     const offenders = walk(join(process.cwd(), "src"))
       .map((p) => ({ rel: relative(process.cwd(), p), text: readFileSync(p, "utf8") }))

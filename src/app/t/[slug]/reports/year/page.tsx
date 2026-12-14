@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PendingNotice } from "@/components/review/txn-card";
+import { CoverageWarning } from "@/components/coverage-warning";
 import { TrendChart } from "@/components/trend-chart";
 import { YearTableView } from "@/components/year-table";
 import { tenantPath } from "@/lib/paths";
@@ -13,6 +14,7 @@ import { classificationIsReady } from "@/lib/review/gate";
 import { earliestMonth } from "@/lib/report/history";
 import { loadYear } from "@/lib/report/load-year";
 import { wording } from "@/lib/report/variant";
+import { loadGaps } from "@/lib/statements/coverage-load";
 
 export const metadata: Metadata = { title: "Year to date" };
 export const maxDuration = 120;
@@ -35,6 +37,7 @@ export default async function YearPage({ params, searchParams }: { params: Promi
     );
   }
   const { table, chart, hasLastYear } = await loadYear(scope.db, business, year);
+  const gaps = await loadGaps(scope.db, business, table.columns.map((c) => c.month));
   const personal = business.type === "PERSONAL";
   const pos = business.incomeSource === "POS" && (await hasPos(scope.db, business));
   const w = wording(table);
@@ -65,6 +68,8 @@ export default async function YearPage({ params, searchParams }: { params: Promi
           Marked &ldquo;draft&rdquo; in the table. Locked months show exactly what was reported.
         </p>
       ) : null}
+
+      <CoverageWarning gaps={gaps} />
 
       <section className="card" aria-labelledby="trend-h">
         <h2 id="trend-h">Trend</h2>

@@ -28,6 +28,9 @@ const mutationError = () => Object.assign(new Error("mutation"), { response: { d
 // ---- in-memory store (same contract as the Prisma store) -------------------------------------
 type Row = ExistingTxn & { accountId: string };
 class MemStore implements SyncStore {
+  async reconcileStatements() {
+    return new Map<string, string[]>();
+  }
   rows = new Map<string, Row>();
   audits: string[] = [];
   cursor = "";

@@ -475,3 +475,20 @@ work without them.
 4. Check that Review, Transactions and Reports offer earlier years, and that My banks looks as before.
 
 Rolling the app back is safe: nothing creates a statement-only account or a statement row yet.
+
+## Statement uploads, part 2: upload, import, coverage
+
+Three migrations: `20261217000000_statements`, `20261218000000_superseded_by` and
+`20261219000000_statement_line_key_at_commit`. They add tables, a column and keys; no row changes. The new app does not
+work without them.
+
+1. Create a **private** Vercel Blob store and set `BLOB_READ_WRITE_TOKEN` for **Production only**.
+2. Take a Neon snapshot of production.
+3. `npm run db:status -- --target prod` should list exactly those three (plus part 1's two, if not yet applied), then
+   `npm run db:deploy -- --target prod`.
+4. Deploy, then run the preflight: `statements: file storage` must pass.
+5. Upload one statement and read the preview before importing anything.
+
+"Delete import" removes a statement's transactions; it is refused once any of them is in a locked month. Before rolling the
+app back, delete any imports: older code does not know about superseding statement rows when a bank sync brings the same
+transaction.

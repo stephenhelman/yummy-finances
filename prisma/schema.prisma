@@ -114,6 +114,17 @@ enum TransactionSource {
   STATEMENT // read from an uploaded bank or card statement
 }
 
+enum StatementStatus {
+  PREVIEW // uploaded and parsed; no transaction comes from it yet
+  IMPORTED
+}
+
+// What an import did with a statement line
+enum StatementLineDisposition {
+  IMPORTED // a BankTransaction was made from it
+  SKIPPED_OVERLAP // the bank connection already has this period or this transaction
+}
+
 enum SettlementMatchStatus {
   MATCHED
   NEEDS_REVIEW
@@ -167,6 +178,7 @@ model User {
   memberships       Membership[]
   plaidItems        PlaidItem[]
   statementAccounts BankAccount[]
+  statementUploads  StatementDocument[]
 }
 
 model Membership {
@@ -222,6 +234,9 @@ model Business {
   cloverOrders   CloverOrder[]
   categoryGroups CategoryGroup[]
   connectors     Connector[]
+
+  statementDocuments StatementDocument[]
+  statementLines     StatementLine[]
 }
 
 // A tenant's connection to an outside system (today: its POS). Banks are PlaidItem, which belongs to a person.
@@ -274,18 +289,18 @@ model PlaidItem {
 }
 
 model BankAccount {
-  id                String    @id @default(cuid())
+  id                String     @id @default(cuid())
   // whose books this account is in; null = unassigned (nobody's). Chosen on /banks, per account
   businessId        String?
-  business          Business? @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  business          Business?  @relation(fields: [businessId], references: [id], onDelete: Restrict)
   // Two shapes (database check). A Plaid account has a login and a Plaid id, and takes its bank and owner from the login.
   // A statement-only account has neither: it names its bank and its owner itself. Read the bank with institutionOf().
   plaidItemId       String?
   plaidItem         PlaidItem? @relation(fields: [plaidItemId], references: [id], onDelete: Restrict)
-  plaidAccountId    String?   @unique
+  plaidAccountId    String?    @unique
   institutionName   String?
   ownerUserId       String?
-  ownerUser         User?     @relation(fields: [ownerUserId], references: [id], onDelete: Restrict)
+  ownerUser         User?      @relation(fields: [ownerUserId], references: [id], onDelete: Restrict)
   name              String
   mask              String?
   type              String?
@@ -293,13 +308,16 @@ model BankAccount {
   // Only included accounts are synced. Defaulted from the Plaid type on insert
   // (depository, credit = true; loan, investment, other = false). Once a user
   // flips it (includedSetByUser) account refreshes never change it again.
-  included          Boolean   @default(false)
-  includedSetByUser Boolean   @default(false)
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  included          Boolean    @default(false)
+  includedSetByUser Boolean    @default(false)
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
 
   transactions       BankTransaction[]
   tenantTransactions BankTransaction[] @relation("tenantAccount")
+
+  statementDocuments       StatementDocument[]
+  tenantStatementDocuments StatementDocument[] @relation("tenantStatementAccount")
 
   @@unique([businessId, id]) // target of the tenant-matching foreign keys
   @@index([businessId])
@@ -389,21 +407,23 @@ model Rule {
 }
 
 model BankTransaction {
-  id                   String           @id @default(cuid())
+  id                   String            @id @default(cuid())
   // always the account's tenant (database trigger); null = unassigned, with no classification at all (database check)
   businessId           String?
-  business             Business?        @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  business             Business?         @relation(fields: [businessId], references: [id], onDelete: Restrict)
   accountId            String
-  account              BankAccount      @relation(fields: [accountId], references: [id], onDelete: Restrict)
-  tenantAccount        BankAccount?     @relation("tenantAccount", fields: [businessId, accountId], references: [businessId, id], onDelete: Restrict, onUpdate: Cascade)
+  account              BankAccount       @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  tenantAccount        BankAccount?      @relation("tenantAccount", fields: [businessId, accountId], references: [businessId, id], onDelete: Restrict, onUpdate: Cascade)
   // Each source has its own identity and only that one (database check)
   source               TransactionSource @default(PLAID)
-  plaidTransactionId   String?          @unique
-  statementLineId      String?          @unique // the uploaded statement line it was read from
+  plaidTransactionId   String?           @unique
+  statementLineId      String?           @unique // the uploaded statement line it was read from
+  statementLine        StatementLine?    @relation(fields: [statementLineId], references: [id], onDelete: Restrict)
+  tenantStatementLine  StatementLine?    @relation("tenantStatementLine", fields: [businessId, statementLineId], references: [businessId, id], onDelete: Restrict, onUpdate: Cascade)
   pendingTransactionId String? // on a posted row: the pending row it replaces
-  pending              Boolean          @default(false)
-  date                 DateTime         @db.Date // Plaid posted/pending date
-  authorizedDate       DateTime?        @db.Date
+  pending              Boolean           @default(false)
+  date                 DateTime          @db.Date // Plaid posted/pending date
+  authorizedDate       DateTime?         @db.Date
   amountCents          Int // positive = money out
   rawDescription       String // Plaid original_description (falls back to name)
   merchantName         String?
@@ -416,34 +436,100 @@ model BankTransaction {
   // Classification (written by src/lib/rules/apply.ts; null kind = an outflow nothing has classified yet)
   kind                 TransactionKind?
   categoryId           String?
-  category             Category?        @relation(fields: [businessId, categoryId], references: [businessId, id], onDelete: Restrict, onUpdate: NoAction)
-  categorySource       CategorySource   @default(NONE)
+  category             Category?         @relation(fields: [businessId, categoryId], references: [businessId, id], onDelete: Restrict, onUpdate: NoAction)
+  categorySource       CategorySource    @default(NONE)
   ruleId               String?
-  rule                 Rule?            @relation(fields: [businessId, ruleId], references: [businessId, id], onDelete: Restrict, onUpdate: NoAction)
+  rule                 Rule?             @relation(fields: [businessId, ruleId], references: [businessId, id], onDelete: Restrict, onUpdate: NoAction)
   pairId               String? // both sides of a transfer / card payment share it (the smaller of the two transaction ids)
-  reviewStatus         ReviewStatus     @default(NEEDS_REVIEW)
-  confirmed            Boolean          @default(false) // decided by a confirmed rule, a pair, a system rule or a person
+  reviewStatus         ReviewStatus      @default(NEEDS_REVIEW)
+  confirmed            Boolean           @default(false) // decided by a confirmed rule, a pair, a system rule or a person
   // Late: dated in an already-locked month. Rolls into the "Prior-month
   // adjustments" line of adjustmentMonth (the open month it was found in).
-  isLate               Boolean          @default(false)
+  isLate               Boolean           @default(false)
   adjustmentMonth      String?
   removedAt            DateTime? // Plaid reported it removed
-  supersededAt         DateTime? // a pending row replaced by its posted row
+  supersededAt         DateTime? // a pending row replaced by its posted row, or one of a statement row and its Plaid row
+  // Plaid and statement rows for the same transaction (src/lib/statements/supersede.ts): the superseded one names the one
+  // that counts instead, so neither is matched a second time. Not a foreign key.
+  supersededById       String?
   // Late adjustments: the amount this row contributed to the LOCKED snapshot of its month
   // (0 if it arrived after the lock). Contribution to adjustmentMonth's "Prior-month
   // adjustments" line = (removed ? 0 : amountCents) - adjustmentBaseCents.
   adjustmentBaseCents  Int?
-  createdAt            DateTime         @default(now())
-  updatedAt            DateTime         @updatedAt
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
 
   settlement Settlement?
 
   @@unique([businessId, id]) // target of the tenant-matching foreign keys
+  @@unique([businessId, statementLineId])
   @@index([businessId, date])
   @@index([businessId, categoryId])
   @@index([businessId, kind, categoryId])
   @@index([businessId, pairId])
   @@index([businessId, reviewStatus])
+}
+
+// An uploaded bank or card statement. It is in the books its account is in (businessId follows the account, like a
+// transaction). The file itself is private Blob storage and can be deleted while the rows stay.
+model StatementDocument {
+  id                String          @id @default(cuid())
+  businessId        String?
+  business          Business?       @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  accountId         String
+  account           BankAccount     @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  tenantAccount     BankAccount?    @relation("tenantStatementAccount", fields: [businessId, accountId], references: [businessId, id], onDelete: Restrict, onUpdate: Cascade)
+  uploadedByUserId  String?
+  uploadedBy        User?           @relation(fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+  format            String // "boa-checking" | "chase-card"
+  parserVersion     Int
+  last4             String
+  periodStart       DateTime        @db.Date
+  periodEnd         DateTime        @db.Date
+  openingCents      Int // the balances as the statement prints them
+  closingCents      Int
+  tieOut            Json // the checks and row counts; no descriptions, no account number
+  sha256            String
+  blobKey           String? // null once the original has been deleted
+  byteSize          Int
+  pageCount         Int
+  status            StatementStatus @default(PREVIEW)
+  importedAt        DateTime?
+  originalDeletedAt DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  lines       StatementLine[]
+  tenantLines StatementLine[] @relation("tenantStatementDocument")
+
+  @@unique([businessId, id]) // target of the tenant-matching foreign keys
+  @@unique([accountId, sha256]) // one upload of a file per account
+  // and at most one IMPORTED document per account and period (a partial unique index, in the migration only)
+  @@index([businessId, accountId])
+}
+
+model StatementLine {
+  id             String                    @id @default(cuid())
+  businessId     String?
+  business       Business?                 @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  documentId     String
+  document       StatementDocument         @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  tenantDocument StatementDocument?        @relation("tenantStatementDocument", fields: [businessId, documentId], references: [businessId, id], onDelete: Cascade, onUpdate: Cascade)
+  lineNo         Int // position in the statement: two identical purchases are two lines
+  page           Int
+  section        String
+  date           DateTime                  @db.Date // as printed: posting date (BoA), transaction date (Chase)
+  description    String
+  amountCents    Int // positive = money out
+  checkNumber    String?
+  disposition    StatementLineDisposition? // null until imported
+
+  transaction       BankTransaction?
+  tenantTransaction BankTransaction? @relation("tenantStatementLine")
+
+  @@unique([businessId, id]) // target of the tenant-matching foreign keys
+  @@unique([documentId, lineNo])
+  @@index([businessId, documentId])
 }
 
 model CloverPayment {

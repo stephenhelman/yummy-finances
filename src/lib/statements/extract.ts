@@ -5,11 +5,20 @@ import { getDocumentProxy } from "unpdf";
 export type TextItem = { page: number; x: number; y: number; width: number; str: string };
 export type Extracted = { pages: { width: number; height: number }[]; items: TextItem[] };
 
-export async function extractItems(pdf: Uint8Array): Promise<Extracted> {
+/** More pages than a statement has: refused before any page is read. */
+export class TooManyPages extends Error {
+  constructor(readonly pages: number) {
+    super("too many pages");
+    this.name = "TooManyPages";
+  }
+}
+
+export async function extractItems(pdf: Uint8Array, maxPages = Infinity): Promise<Extracted> {
   // verbosity 0: the library's warnings can quote the document. A copy, because the library takes over the buffer.
   const doc = await getDocumentProxy(new Uint8Array(pdf), { verbosity: 0 });
   const out: Extracted = { pages: [], items: [] };
   try {
+    if (doc.numPages > maxPages) throw new TooManyPages(doc.numPages);
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
       const { width, height } = page.getViewport({ scale: 1 });

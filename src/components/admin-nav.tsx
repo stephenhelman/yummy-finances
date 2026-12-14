@@ -23,7 +23,7 @@ export function AdminNav({ base, reviewCount, canManage = false }: { base: strin
   }, [pathname]);
   return (
     <nav className="nav" aria-label="Main" ref={nav}>
-      {[...ITEMS, ...(canManage ? [{ sub: "/settings", label: "Settings", exact: false } as const] : [])].map((i) => {
+      {[...ITEMS, ...(canManage ? [{ sub: "/statements", label: "Statements", exact: false } as const, { sub: "/settings", label: "Settings", exact: false } as const] : [])].map((i) => {
         const href = `${base}${i.sub}`;
         const current = i.exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
         return (

@@ -39,6 +39,7 @@ const SURFACE: Record<string, Need> = {
   "banks/page.tsx": "signed-in", // the person's own logins: only the owner of a login sees it
   "banks/move/page.tsx": "signed-in",
   "banks/actions.ts#askMoveAction": "signed-in",
+  "banks/actions.ts#addStatementAccountAction": "signed-in",
   "banks/actions.ts#confirmMoveAction": "signed-in",
   "api/banks/exchange/route.ts#POST": "signed-in",
   "api/banks/health/route.ts#POST": "signed-in",
@@ -66,6 +67,13 @@ const SURFACE: Record<string, Need> = {
   "t/[slug]/reports/year/csv/route.ts#GET": "VIEWER",
   "t/[slug]/reports/[month]/lock/page.tsx": "ADMIN",
   "t/[slug]/reports/file-past/page.tsx": "ADMIN",
+  "t/[slug]/statements/page.tsx": "ADMIN",
+  "t/[slug]/statements/[id]/page.tsx": "ADMIN",
+  "t/[slug]/statements/actions.ts#importStatementAction": "ADMIN",
+  "t/[slug]/statements/actions.ts#deleteStatementAction": "ADMIN",
+  "t/[slug]/statements/actions.ts#deleteOriginalAction": "ADMIN",
+  "api/t/[slug]/statements/route.ts#POST": "ADMIN",
+  "api/t/[slug]/statements/[id]/file/route.ts#GET": "ADMIN",
   "t/[slug]/connections/actions.ts#setAccountIncluded": "ADMIN",
   "t/[slug]/reports/actions.ts#setSalesTaxInRevenueAction": "ADMIN",
   "t/[slug]/reports/close-actions.ts#lockAndSendAction": "ADMIN",
@@ -131,7 +139,7 @@ async function call(key: string, slug = "shop"): Promise<Outcome> {
   try {
     if (file.endsWith("route.ts")) {
       const method = name!;
-      const res = (await mod[method](new Request("http://localhost/x", { method, headers: { origin: "http://localhost" }, ...(method === "GET" ? {} : { body: "{}" }) }), { params: Promise.resolve({ slug }) })) as Response;
+      const res = (await mod[method](new Request("http://localhost/x", { method, headers: { origin: "http://localhost" }, ...(method === "GET" ? {} : { body: "{}" }) }), { params: Promise.resolve({ slug, id: "doc-1" }) })) as Response;
       if (res.status === 403 && ((await res.clone().json()) as { error: string }).error === "forbidden") return "403";
       return res.status === 404 && ((await res.clone().json()) as { error: string }).error === "not_found" ? "404" : "through";
     }
@@ -141,7 +149,7 @@ async function call(key: string, slug = "shop"): Promise<Outcome> {
       form.set("month", "2026-03");
       await (file.startsWith("t/") ? mod[name](slug, form) : mod[name](form));
     } else {
-      await mod.default({ children: null, params: Promise.resolve({ slug, month: "2026-03" }), searchParams: Promise.resolve({}) });
+      await mod.default({ children: null, params: Promise.resolve({ slug, month: "2026-03", id: "doc-1" }), searchParams: Promise.resolve({}) });
     }
     return "through";
   } catch (e) {
@@ -168,11 +176,15 @@ async function main() {
   process.env.CRON_SECRET = "c".repeat(32);
   process.env.ADMIN_USER_EMAILS = [ADMIN, OWNER, LISTED].join(",");
   process.env.LOGIN_PASSCODE = "p".repeat(24);
-  for (const k of Object.keys(process.env)) if (/^(PLAID_|CLOVER_|APPS_SCRIPT_|DEV_AUTH_BYPASS|DIRECT_URL)/.test(k)) delete process.env[k];
+  for (const k of Object.keys(process.env)) if (/^(PLAID_|CLOVER_|APPS_SCRIPT_|DEV_AUTH_BYPASS|DIRECT_URL|BLOB_)/.test(k)) delete process.env[k];
   console.error = () => {}; // routes log their failures; the ones that get past the gate are expected to fail
 
   const h = await tenantHarness();
   const { client, shop, other } = h;
+  // something for the statement page and download to find
+  await client.statementDocument.create({
+    data: { id: "doc-1", businessId: shop.id, accountId: shop.accountId, format: "boa-checking", parserVersion: 1, last4: "0000", periodStart: new Date("2025-01-01"), periodEnd: new Date("2025-01-31"), openingCents: 0, closingCents: 0, tieOut: { ok: true, checks: [] }, sha256: "x", byteSize: 1, pageCount: 1, blobKey: "k" },
+  });
   const access = (who: Who, min: MembershipRole = "ADMIN", on = { id: shop.id }) => resolveAccess(client, who, on, min);
   const kind = async (...args: Parameters<typeof access>) => (await access(...args)).kind;
   const passcode: Who = { email: "", via: "passcode" };

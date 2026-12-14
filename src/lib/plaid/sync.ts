@@ -54,6 +54,12 @@ export interface SyncStore {
   /** Locked months of ONE tenant: each account's rows are judged against its own tenant's books. */
   lockedMonths(businessId: string, months: string[]): Promise<Set<string>>;
   apply(op: WriteOp): Promise<void>;
+  /**
+   * Keeps a transaction from counting twice when the bank connection delivers one that was already imported from a statement
+   * (src/lib/system/item-sync-store.ts). `upserted` and `removed` are Plaid ids. Safe to run again. Returns, per tenant, the
+   * days of the statement rows that stopped or started counting.
+   */
+  reconcileStatements(upserted: string[], removed: string[], at: Date): Promise<Map<string, string[]>>;
   commitCursor(cursor: string, at: Date): Promise<void>;
 }
 
@@ -179,7 +185,7 @@ export async function runSync(args: {
    * Called once per affected tenant, after the cursor is committed, with the Plaid ids of every row of theirs this sync created,
    * changed or removed, to categorize them (and re-pair within the 5-day window). A failure here never fails the sync.
    */
-  afterCommit?: (businessId: string, plaidTransactionIds: string[]) => Promise<ApplyResult>;
+  afterCommit?: (businessId: string, plaidTransactionIds: string[], statementDates: string[]) => Promise<ApplyResult>;
 }): Promise<SyncOutcome> {
   const { startCursor, fetchPage, store, now } = args;
   const size = args.chunkSize ?? 200;
@@ -290,6 +296,8 @@ export async function runSync(args: {
   for (const ids of chunks([...supersedeIds], size)) await store.apply({ type: "supersede", ids, at: now });
   for (const entries of chunks(audits, size)) await store.apply({ type: "audit", entries });
 
+  const statementDates = await store.reconcileStatements(upserts.filter((u) => !u.pending).map((u) => u.plaidTransactionId), removeIds, now);
+
   await store.commitCursor(fetched.nextCursor, now); // last, and only after every chunk committed
 
   // Categorize what changed, once per tenant. The data is already safely stored, so this cannot fail the sync.
@@ -305,7 +313,7 @@ export async function runSync(args: {
   if (args.afterCommit) {
     for (const [businessId, ids] of touched) {
       try {
-        rules[businessId] = await args.afterCommit(businessId, [...ids]);
+        rules[businessId] = await args.afterCommit(businessId, [...ids], statementDates.get(businessId) ?? []);
       } catch (e) {
         rulesError[businessId] = e instanceof Error ? e.message : "categorizing failed";
       }
@@ -405,7 +413,12 @@ async function syncLockedItem(banks: BankAccess, itemId: string, now: Date): Pro
       store,
       now,
       openMonth: async (businessId) => currentMonth(now, await store.timezoneOf(businessId)),
-      afterCommit: (businessId, ids) => applyRules(prismaRulesStore(systemScope(businessId).db, businessId), { plaidTransactionIds: ids }),
+      afterCommit: async (businessId, ids, statementDates) => {
+        const rules = prismaRulesStore(systemScope(businessId).db, businessId);
+        // what a replaced statement row was paired with is looked at again too
+        if (statementDates.length) await applyRules(rules, { dates: statementDates });
+        return applyRules(rules, { plaidTransactionIds: ids });
+      },
     });
     return out.status === "not_ready" ? { outcome: "not_ready", itemStatus: health.status } : { outcome: "synced", itemStatus: health.status, ...out };
   } catch (e) {

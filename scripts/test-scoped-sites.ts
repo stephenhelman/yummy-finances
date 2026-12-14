@@ -51,6 +51,14 @@ async function main() {
     await person("owner@example.test", "OWNER");
     await person("viewer@example.test", "VIEWER");
 
+    // one imported statement each, so the statement pages have something to show (and to keep apart)
+    for (const t of [shop, other]) {
+      const doc = await client.statementDocument.create({
+        data: { id: `doc-${t.id}`, businessId: t.id, accountId: t.accountId, format: "boa-checking", parserVersion: 1, last4: "0000", periodStart: new Date("2025-01-01"), periodEnd: new Date("2025-01-31"), openingCents: 0, closingCents: 100, tieOut: { ok: true, checks: [] }, sha256: t.id, byteSize: 1, pageCount: 1, status: "IMPORTED", blobKey: `secret-key-${t.id}` },
+      });
+      await client.statementLine.create({ data: { businessId: t.id, documentId: doc.id, lineNo: 1, page: 1, section: "deposits", date: new Date("2025-01-02"), description: `LINE OF ${t.name}`, amountCents: -100, disposition: "SKIPPED_OVERLAP" } });
+    }
+
     /** Everything one tenant has. */
     const rows = async (id: string) =>
       JSON.stringify(
@@ -65,6 +73,8 @@ async function main() {
           client.monthSnapshot.findMany({ where: { businessId: id }, orderBy: { id: "asc" } }),
           client.auditLog.findMany({ where: { businessId: id }, orderBy: { id: "asc" } }),
           client.jobRun.findMany({ where: { businessId: id }, orderBy: { id: "asc" } }),
+          client.statementDocument.findMany({ where: { businessId: id }, orderBy: { id: "asc" } }),
+          client.statementLine.findMany({ where: { businessId: id }, orderBy: { id: "asc" } }),
         ]),
       );
 
@@ -84,6 +94,7 @@ async function main() {
       ["reports/[month]/lock/page", { month: MONTH }, {}, "ADMIN"],
       ["reports/file-past/page", {}, { from: MONTH, to: MONTH }, "ADMIN"],
       ["settings/page", {}, {}, "ADMIN"],
+      ["statements/page", {}, {}, "ADMIN"],
     ];
     const render = async (file: string, slug: string, params: Record<string, string>, query: Record<string, string>) => {
       path = `/t/${slug}`;
@@ -95,7 +106,7 @@ async function main() {
       assert.deepEqual(failed, [], `${slug} ${file} failed to render`);
       return new Response(stream).text();
     };
-    const marks = (t: SeededTenant) => [t.name, t.accountId, t.ruleId, t.categoryId, ...t.txnIds];
+    const marks = (t: SeededTenant) => [t.name, t.accountId, t.ruleId, t.categoryId, ...t.txnIds, `doc-${t.id}`];
     for (const [email, role] of [["owner@example.test", "OWNER"], ["viewer@example.test", "VIEWER"]] as const) {
       cookie = await createSessionToken(email);
       for (const [mine, slug, theirs] of [[shop, "shop", other], [other, "other-llc", shop]] as const) {
@@ -107,6 +118,12 @@ async function main() {
           const out = (await render(file, slug, params, query)).replace(/<details class="switcher">[\s\S]*?<\/details>/, "");
           for (const mark of marks(theirs)) assert.ok(!out.includes(mark), `${role} ${slug} ${file} shows the other tenant's ${mark}`);
           html += out;
+        }
+        if (role !== "VIEWER") {
+          const detail = await render("statements/[id]/page", slug, { id: `doc-${mine.id}` }, {});
+          assert.ok(detail.includes(`LINE OF ${mine.name}`) && !detail.includes(`secret-key-`), `${slug} statement page`);
+          await assert.rejects(render("statements/[id]/page", slug, { id: `doc-${theirs.id}` }, {}), "another tenant's statement is not found");
+          html += detail;
         }
         for (const mark of [mine.name, mine.txnIds[0], mine.ruleId, `${mine.name} checking`]) assert.ok(html.includes(mark), `${role} ${slug} pages never showed ${mark}`);
         assert.deepEqual([await rows(shop.id), await rows(other.id)], before, `${role} ${slug}: reading a page wrote something`);

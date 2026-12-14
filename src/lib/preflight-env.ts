@@ -27,7 +27,7 @@ export const CLI_ONLY_VARS = ["DIRECT_URL"] as const;
 /** Values that must never appear in output or error text. */
 export const SECRET_VARS = [
   "DATABASE_URL", "DIRECT_URL", "ENCRYPTION_KEY", "AUTH_SECRET", "CRON_SECRET",
-  "PLAID_SECRET", "CLOVER_API_TOKEN", "APPS_SCRIPT_URL", "APPS_SCRIPT_SECRET", "LOGIN_PASSCODE",
+  "PLAID_SECRET", "CLOVER_API_TOKEN", "BLOB_READ_WRITE_TOKEN", "APPS_SCRIPT_URL", "APPS_SCRIPT_SECRET", "LOGIN_PASSCODE",
 ] as const;
 
 /** Replaces any secret value found in text. Defense in depth for error messages from libraries. */
@@ -70,6 +70,14 @@ export function checkEnvVars(env: Env, context: "cli" | "server"): Check[] {
   );
 
   const deployed = isDeployed(env, context);
+
+  // Uploaded statements. The token is set for Production only, so a preview or a developer machine may well not have it.
+  const live = env.VERCEL_ENV === "production" || (!env.VERCEL_ENV && context === "server" && env.NODE_ENV === "production");
+  checks.push(
+    present("BLOB_READ_WRITE_TOKEN")
+      ? { name: "statements: file storage", status: "pass", message: "BLOB_READ_WRITE_TOKEN is set" }
+      : { name: "statements: file storage", status: live ? "fail" : "warn", message: "BLOB_READ_WRITE_TOKEN is missing: statements can't be uploaded or downloaded" },
+  );
 
   // Key rotation: ENCRYPTION_KEY_PREVIOUS exists only while tokens are being moved to a new key.
   const previous = env.ENCRYPTION_KEY_PREVIOUS?.trim();

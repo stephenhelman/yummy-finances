@@ -12,6 +12,32 @@ export type ItemUpdate = Omit<Prisma.PlaidItemUncheckedUpdateManyInput, "id" | "
 export type AccountFields = { name: string; mask: string | null; type: string | null; subtype: string | null; included?: boolean; includedSetByUser?: boolean };
 export type NewAccount = AccountFields & { plaidAccountId: string };
 
+/**
+ * Connecting a bank for an account that so far only had statements: the same owner, institution, last four digits and type.
+ * The account keeps its history and its tenant and becomes a connected one; a second account would count everything twice.
+ * Returns the account taken over, or null. Two candidates: neither is.
+ */
+export async function adoptStatementAccount(
+  client: Pick<PrismaClient, "bankAccount" | "auditLog">,
+  item: { id: string; ownerUserId: string | null; institutionName: string | null },
+  account: NewAccount,
+) {
+  if (!item.ownerUserId || !item.institutionName || !account.mask || !account.type) return null;
+  const found = await client.bankAccount.findMany({
+    where: { plaidItemId: null, ownerUserId: item.ownerUserId, mask: account.mask, type: account.type, institutionName: { equals: item.institutionName, mode: "insensitive" } },
+    select: { id: true, businessId: true },
+    take: 2,
+  });
+  if (found.length !== 1) return null;
+  const [have] = found;
+  const adopted = await client.bankAccount.update({
+    where: { id: have.id },
+    data: { plaidItemId: item.id, plaidAccountId: account.plaidAccountId, ownerUserId: null, institutionName: null, name: account.name, subtype: account.subtype },
+  });
+  if (have.businessId) await client.auditLog.create({ data: { businessId: have.businessId, actor: "plaid-connect", action: "bankAccount.connect", entity: "BankAccount", entityId: have.id } });
+  return adopted;
+}
+
 export function itemOps(limit: Prisma.PlaidItemWhereInput, mayWrite: boolean, what: string, client: PrismaClient = db) {
   const forWrite = () => {
     if (!mayWrite) throw new TenantViolation(`${what}: this access is read-only`);
@@ -33,8 +59,9 @@ export function itemOps(limit: Prisma.PlaidItemWhereInput, mayWrite: boolean, wh
 
     async addAccount(itemId: string, account: NewAccount) {
       forWrite();
-      if (!(await client.plaidItem.findFirst({ where: mine(itemId), select: { id: true } }))) throw new TenantViolation("That bank connection is not available here");
-      return client.bankAccount.create({ data: { ...account, plaidItemId: itemId, businessId: null } });
+      const item = await client.plaidItem.findFirst({ where: mine(itemId), select: { id: true, ownerUserId: true, institutionName: true } });
+      if (!item) throw new TenantViolation("That bank connection is not available here");
+      return (await adoptStatementAccount(client, item, account)) ?? client.bankAccount.create({ data: { ...account, plaidItemId: itemId, businessId: null } });
     },
 
     async updateAccount(itemId: string, accountId: string, fields: AccountFields): Promise<void> {

@@ -34,3 +34,26 @@ export async function confirmMoveAction(formData: FormData): Promise<void> {
   if (result.rulesFailed.length) notes.push(`Sorting them into categories failed for ${result.rulesFailed.join(" and ")}; it retries on the next sync.`);
   redirect(withMessage("/banks", "notice", notes.join(" ")));
 }
+
+export async function addStatementAccountAction(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  if (!user) redirect("/banks");
+  const kind = field(formData, "kind");
+  let error: string | null = null;
+  try {
+    if (kind !== "checking" && kind !== "savings" && kind !== "credit card") throw new Error("Choose a kind of account.");
+    await user.banks.createStatementAccount(user.who.actor, {
+      businessId: field(formData, "businessId"),
+      institutionName: field(formData, "institution"),
+      name: field(formData, "name").trim(),
+      mask: field(formData, "mask").trim(),
+      type: kind === "credit card" ? "credit" : "depository",
+      subtype: kind,
+    });
+  } catch (e) {
+    // only our own messages: a database error says more than the page should
+    error = e instanceof Error && e.name === "Error" ? e.message : "The account was not added.";
+  }
+  revalidatePath("/banks");
+  redirect(withMessage("/banks", error ? "error" : "notice", error ?? "Added. Upload its statements on that business\u2019s Statements page."));
+}

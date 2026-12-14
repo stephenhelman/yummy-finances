@@ -13,8 +13,8 @@ import { db } from "@/lib/db";
 /** Every tenant model, with its relation fields (writing through those is refused). A test keeps both equal to the schema. */
 export const SCOPED_MODELS: Readonly<Record<string, readonly string[]>> = {
   AuditLog: ["business"],
-  BankAccount: ["business", "plaidItem", "ownerUser", "transactions", "tenantTransactions"],
-  BankTransaction: ["business", "account", "tenantAccount", "category", "rule", "settlement"],
+  BankAccount: ["business", "plaidItem", "ownerUser", "transactions", "tenantTransactions", "statementDocuments", "tenantStatementDocuments"],
+  BankTransaction: ["business", "account", "tenantAccount", "statementLine", "tenantStatementLine", "category", "rule", "settlement"],
   Category: ["business", "group", "rules", "transactions"],
   CategoryGroup: ["business", "categories"],
   CloverOrder: ["business"],
@@ -26,11 +26,13 @@ export const SCOPED_MODELS: Readonly<Record<string, readonly string[]>> = {
   MonthSnapshot: ["business"],
   Rule: ["business", "category", "transactions"],
   Settlement: ["business", "bankTransaction"],
+  StatementDocument: ["business", "account", "tenantAccount", "uploadedBy", "lines", "tenantLines"],
+  StatementLine: ["business", "document", "tenantDocument", "transaction", "tenantTransaction"],
 };
 
 export type TenantDb = Pick<
   PrismaClient,
-  "auditLog" | "bankAccount" | "bankTransaction" | "category" | "categoryGroup" | "cloverOrder" | "cloverPayment" | "cloverRefund" | "cloverTender" | "connector" | "jobRun" | "monthSnapshot" | "rule" | "settlement" | "$transaction"
+  "auditLog" | "bankAccount" | "bankTransaction" | "category" | "categoryGroup" | "cloverOrder" | "cloverPayment" | "cloverRefund" | "cloverTender" | "connector" | "jobRun" | "monthSnapshot" | "rule" | "settlement" | "statementDocument" | "statementLine" | "$transaction"
 >;
 
 /** Models that have a businessId and are deliberately NOT here, and why. */

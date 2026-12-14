@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CoverageWarning } from "@/components/coverage-warning";
 import { Notice, PendingNotice } from "@/components/review/txn-card";
 import { ReportView, ReportWarnings } from "@/components/report-view";
 import { tenantPath } from "@/lib/paths";
@@ -12,6 +13,7 @@ import { lockEligibility } from "@/lib/report/close";
 import { loadReport } from "@/lib/report/load";
 import { formatDateTime } from "@/lib/format";
 import { variantOf, wording } from "@/lib/report/variant";
+import { loadGaps } from "@/lib/statements/coverage-load";
 import { resendAction, sendTestAction } from "../close-actions";
 
 export const metadata: Metadata = { title: "Report" };
@@ -33,6 +35,7 @@ export default async function ReportMonthPage({ params, searchParams }: { params
     );
   }
   const { report, source, status, lockedAt, emailSentAt, filedAt } = await loadReport(scope.db, business, month);
+  const gaps = await loadGaps(scope.db, business, [month]);
   const elig = lockEligibility(month, new Date(), business.timezone);
   const personal = business.type === "PERSONAL"; // in the app and as CSV only: nothing is locked or sent
   // every business but the shop writes to a workbook of its own, and nothing can be sent until it has a name
@@ -83,6 +86,7 @@ export default async function ReportMonthPage({ params, searchParams }: { params
       </section>}
       {status === "LOCKED" && source === "live" ? <p className="alert alert-warn" role="status"><strong>Locked in an older layout</strong>Showing today&rsquo;s numbers in the new layout. The locked snapshot is unchanged.</p> : null}
       {report.salesTaxInRevenue ? <p className="small muted">Sales tax is included in revenue (and shown as an expense).</p> : null}
+      <CoverageWarning gaps={gaps} />
       <ReportWarnings warnings={report.warnings} />
       <ReportView report={report} />
     </>

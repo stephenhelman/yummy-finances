@@ -179,7 +179,12 @@ async function main() {
 
     // ---- statement-only accounts: no bank login; owned by a person, moved like any account, invisible to anyone else
     const savings = await client.bankAccount.create({ data: { businessId: other.id, ownerUserId: ann.id, institutionName: "Bank of America", name: "Old savings", mask: "5555", type: "depository", subtype: "savings", included: true } });
-    const line = (n: number) => client.bankTransaction.create({ data: { businessId: other.id, accountId: savings.id, source: "STATEMENT", statementLineId: `line-${n}`, date: new Date(`2026-01-1${n}T00:00:00Z`), amountCents: 500 + n, rawDescription: "ACME SUPPLY CO" } });
+    const statement = await client.statementDocument.create({ data: { businessId: other.id, accountId: savings.id, format: "boa-checking", parserVersion: 1, last4: "5555", periodStart: new Date("2026-01-01T00:00:00Z"), periodEnd: new Date("2026-01-31T00:00:00Z"), openingCents: 0, closingCents: 0, tieOut: {}, sha256: "savings-jan", byteSize: 1, pageCount: 1, status: "IMPORTED" } });
+    const line = async (n: number) => {
+      const date = new Date(`2026-01-1${n}T00:00:00Z`);
+      await client.statementLine.create({ data: { id: `line-${n}`, businessId: other.id, documentId: statement.id, lineNo: n, page: 1, section: "withdrawals", date, description: "ACME SUPPLY CO", amountCents: 500 + n, disposition: "IMPORTED" } });
+      return client.bankTransaction.create({ data: { businessId: other.id, accountId: savings.id, source: "STATEMENT", statementLineId: `line-${n}`, date, amountCents: 500 + n, rawDescription: "ACME SUPPLY CO" } });
+    };
     const first1 = await line(1);
     await line(2); // two statement rows have no Plaid id: that is not a duplicate
     assert.deepEqual((await mine.statementAccounts()).map((a) => [a.id, a.business?.id]), [[savings.id, other.id]]);
@@ -192,6 +197,8 @@ async function main() {
     assert.deepEqual(await moveAccount({ userId: ann.id, actor: "ann@example.test", accountId: savings.id, toBusinessId: shop.id, expectManual: 0 }, client), { ok: true, rows: 2, manual: 0, rulesFailed: [] });
     const arrived = await client.bankTransaction.findUniqueOrThrow({ where: { id: first1.id } });
     assert.deepEqual([arrived.businessId, arrived.categoryId, arrived.source], [shop.id, shop.categoryId, "STATEMENT"]);
+    assert.equal((await client.statementDocument.findUniqueOrThrow({ where: { id: statement.id } })).businessId, shop.id, "the statement goes with its account");
+    assert.equal(await client.statementLine.count({ where: { documentId: statement.id, businessId: shop.id } }), 2, "and so do its lines");
     assert.ok(await client.appLock.findUnique({ where: { key: `bank-account:${savings.id}` } }));
     // the screens name the bank from the account itself
     const { loadTxnViews, loadAccounts } = await import("../src/lib/review/queries");

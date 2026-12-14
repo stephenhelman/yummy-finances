@@ -6,6 +6,7 @@
 // The caller has already checked that the person or job may sync this login (syncPlaidItem).
 import type { SyncStore, WriteOp } from "@/lib/plaid/sync";
 import type { ExistingTxn } from "@/lib/plaid/map";
+import { MATCH_DAYS, matchRows } from "@/lib/statements/match";
 import { db } from "@/lib/db";
 import type { PrismaClient } from "@/generated/prisma/client";
 
@@ -98,6 +99,73 @@ export function itemSyncStore(itemId: string, refresh: () => Promise<void>, clie
           });
           return;
       }
+    },
+    async reconcileStatements(upserted, removed, at) {
+      const changed = new Map<string, string[]>();
+      const mark = (businessId: string | null, date: Date) => {
+        if (businessId) (changed.get(businessId) ?? changed.set(businessId, []).get(businessId)!).push(toDay(date));
+      };
+
+      // a Plaid row that went away: the statement row it had replaced counts again
+      for (const part of chunks(removed, 1000)) {
+        const gone = await client.bankTransaction.findMany({ where: { plaidTransactionId: { in: part }, account: ofItem }, select: { id: true } });
+        const back = await client.bankTransaction.findMany({ where: { source: "STATEMENT", supersededById: { in: gone.map((g) => g.id) }, account: ofItem }, select: { id: true, businessId: true, date: true } });
+        for (const b of back) mark(b.businessId, b.date);
+        await client.bankTransaction.updateMany({ where: { id: { in: back.map((b) => b.id) }, account: ofItem }, data: { supersededAt: null, supersededById: null } });
+      }
+
+      // most logins have no statement rows at all
+      if (!upserted.length || !(await client.bankTransaction.findFirst({ where: { source: "STATEMENT", account: ofItem }, select: { id: true } }))) return changed;
+      const arrived = [];
+      for (const part of chunks(upserted, 1000)) {
+        arrived.push(...(await client.bankTransaction.findMany({ where: { plaidTransactionId: { in: part }, account: ofItem, source: "PLAID", pending: false, removedAt: null, supersededAt: null } })));
+      }
+      const audits = new Map<string, { statementKept: number; statementReplaced: number }>();
+      for (const accountId of new Set(arrived.map((a) => a.accountId))) {
+        const mine = arrived.filter((a) => a.accountId === accountId);
+        const dates = mine.map((a) => (a.authorizedDate ?? a.date).getTime()).sort((a, b) => a - b);
+        const window = { gte: new Date(dates[0] - MATCH_DAYS * 86_400_000), lte: new Date(dates[dates.length - 1] + MATCH_DAYS * 86_400_000) };
+        const statement = await client.bankTransaction.findMany({ where: { accountId, source: "STATEMENT", supersededAt: null, removedAt: null, date: window } });
+        if (!statement.length) continue;
+        // already settled on an earlier run: neither side is matched a second time
+        const takenPlaid = new Set((await client.bankTransaction.findMany({ where: { accountId, source: "STATEMENT", supersededById: { in: mine.map((m) => m.id) } }, select: { supersededById: true } })).map((r) => r.supersededById));
+        const takenStatement = new Set((await client.bankTransaction.findMany({ where: { accountId, source: "PLAID", supersededById: { in: statement.map((s) => s.id) } }, select: { supersededById: true } })).map((r) => r.supersededById));
+        const statementById = new Map(statement.filter((s) => !takenStatement.has(s.id)).map((s) => [s.id, s]));
+        const plaidById = new Map(mine.filter((m) => !takenPlaid.has(m.id)).map((m) => [m.id, m]));
+        const matches = matchRows(
+          [...statementById.values()].map((s) => ({ id: s.id, date: toDay(s.date), amountCents: s.amountCents })),
+          [...plaidById.values()].map((p) => ({ id: p.id, date: toDay(p.date), authorizedDate: p.authorizedDate ? toDay(p.authorizedDate) : null, amountCents: p.amountCents })),
+          // a Plaid row that was here when the statement was imported was weighed then
+          { allow: (s, p) => plaidById.get(p)!.createdAt > statementById.get(s)!.createdAt },
+        );
+        for (const [statementId, plaidId] of matches) {
+          const s = statementById.get(statementId)!;
+          const p = plaidById.get(plaidId)!;
+          const months = [toDay(s.date).slice(0, 7), toDay(p.date).slice(0, 7)];
+          const locked = !!s.businessId && !!(await client.monthSnapshot.findFirst({ where: { businessId: s.businessId, status: "LOCKED", month: { in: months } }, select: { id: true } }));
+          if (locked) {
+            // a locked report counted the statement row: it stays, and the Plaid row does not count
+            await client.bankTransaction.update({ where: { id: p.id, account: ofItem }, data: { supersededAt: at, supersededById: s.id, isLate: false, adjustmentMonth: null, adjustmentBaseCents: null, pairId: null } });
+          } else {
+            await client.$transaction([
+              client.bankTransaction.update({ where: { id: s.id, account: ofItem }, data: { supersededAt: at, supersededById: p.id, pairId: null } }),
+              // what a person decided carries over
+              ...(s.categorySource === "MANUAL" && p.categorySource !== "MANUAL"
+                ? [client.bankTransaction.update({ where: { id: p.id, account: ofItem }, data: { kind: s.kind, categoryId: s.categoryId, categorySource: "MANUAL", ruleId: null, pairId: null, reviewStatus: s.reviewStatus, confirmed: s.confirmed, normalizedMerchant: s.normalizedMerchant } })]
+                : []),
+            ]);
+            mark(s.businessId, s.date);
+          }
+          if (s.businessId) {
+            const a = audits.get(s.businessId) ?? audits.set(s.businessId, { statementKept: 0, statementReplaced: 0 }).get(s.businessId)!;
+            a[locked ? "statementKept" : "statementReplaced"]++;
+          }
+        }
+      }
+      for (const [businessId, payload] of audits) {
+        await client.auditLog.create({ data: { businessId, actor: "plaid-sync", action: "statement.superseded", entity: "BankTransaction", payload } });
+      }
+      return changed;
     },
     async commitCursor(cursor, at) {
       await client.plaidItem.update({ where: { id: itemId }, data: { cursor, lastSyncAt: at } });

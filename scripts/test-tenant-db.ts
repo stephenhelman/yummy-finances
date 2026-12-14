@@ -66,7 +66,9 @@ async function tenantMatching(client: PrismaClient, a: SeededTenant, b: SeededTe
     const txn = await tdb.bankTransaction.create({ data: { businessId: t.id, accountId: account.id, plaidTransactionId: `fk-${tag}`, date: at, amountCents: 1, rawDescription: "FK" } });
     const payment = await tdb.cloverPayment.create({ data: { businessId: t.id, cloverId: `fk-${tag}`, createdTime: at, saleTime: at, saleTimeSource: "SERVER", amountCents: 1, result: "SUCCESS", raw: {} } });
     const refund = await tdb.cloverRefund.create({ data: { businessId: t.id, cloverId: `fk-${tag}`, createdTime: at, saleTime: at, saleTimeSource: "SERVER", amountCents: 1, status: "SUCCESS", raw: {} } });
-    return { item, group, category, rule, account, txn, payment, refund };
+    const statement = await tdb.statementDocument.create({ data: { businessId: t.id, accountId: account.id, format: "boa-checking", parserVersion: 1, last4: "0000", periodStart: at, periodEnd: at, openingCents: 0, closingCents: 0, tieOut: {}, sha256: `fk-${tag}`, byteSize: 1, pageCount: 1 } });
+    const statementLine = await tdb.statementLine.create({ data: { businessId: t.id, documentId: statement.id, lineNo: 1, page: 1, section: "withdrawals", date: at, description: "FK", amountCents: 1 } });
+    return { item, group, category, rule, account, txn, payment, refund, statement, statementLine };
   }
   const mine = await rows(b, dbB, "b");
   const theirs = await rows(a, dbA, "a");
@@ -81,7 +83,7 @@ async function tenantMatching(client: PrismaClient, a: SeededTenant, b: SeededTe
 
   const snapshot = async () => {
     const out: unknown[] = [];
-    for (const m of ["category", "categoryGroup", "rule", "bankAccount", "bankTransaction", "cloverRefund", "settlement"] as const)
+    for (const m of ["category", "categoryGroup", "rule", "bankAccount", "bankTransaction", "cloverRefund", "settlement", "statementDocument", "statementLine"] as const)
       out.push(await (client[m] as unknown as { findMany(x: object): Promise<unknown[]> }).findMany({ orderBy: { id: "asc" } }));
     return JSON.stringify(out);
   };
@@ -102,6 +104,12 @@ async function tenantMatching(client: PrismaClient, a: SeededTenant, b: SeededTe
     await foreignKey(db.rule.update({ where: { id: mine.rule.id }, data: { categoryId: theirs.category.id } }), "update rule, A's category");
     await foreignKey(db.category.create({ data: { ...biz, name: next(), section: "OPEX", groupId: theirs.group.id } }), "create category, A's group");
     await foreignKey(db.category.update({ where: { id: mine.category.id }, data: { groupId: theirs.group.id } }), "update category, A's group");
+    // statement -> account, line -> statement, statement row -> line
+    const { format, parserVersion, last4, periodStart, periodEnd, openingCents, closingCents, byteSize, pageCount } = mine.statement;
+    const copy = { ...biz, format, parserVersion, last4, periodStart, periodEnd, openingCents, closingCents, byteSize, pageCount, tieOut: {} };
+    await foreignKey(db.statementDocument.create({ data: { ...copy, sha256: next(), accountId: theirs.account.id } }), "create statement, A's account");
+    await foreignKey(db.statementLine.create({ data: { ...biz, documentId: theirs.statement.id, lineNo: 2, page: 1, section: "withdrawals", date: at, description: "X", amountCents: 1 } }), "create line, A's statement");
+    await foreignKey(db.bankTransaction.create({ data: txn({ source: "STATEMENT", plaidTransactionId: null, statementLineId: theirs.statementLine.id }) }), "create statement row, A's line");
     // (an account's tenant may differ from its bank login's since step 15: that is the point, so no check there)
     // refund -> payment, settlement -> transaction
     await foreignKey(db.cloverRefund.create({ data: { ...biz, cloverId: next(), paymentId: theirs.payment.id, createdTime: at, saleTime: at, saleTimeSource: "SERVER", amountCents: 1, status: "SUCCESS", raw: {} } }), "create refund, A's payment");
@@ -119,6 +127,7 @@ async function tenantMatching(client: PrismaClient, a: SeededTenant, b: SeededTe
   await dbB.bankTransaction.update({ where: { id: spare.id }, data: { categoryId: mine.category.id, ruleId: mine.rule.id } });
   await foreignKey(client.rule.delete({ where: { id: mine.rule.id } }), "delete a rule in use (it used to blank the row's ruleId)");
 
+  await client.statementDocument.delete({ where: { id: mine.statement.id } }); // a statement would hold the account too; moving one is test-banks' case
   // moving an account takes its history along, but not while a row still points at the old tenant's category
   const loginA = theirs.item.id;
   await foreignKey(client.bankAccount.update({ where: { id: mine.account.id }, data: { businessId: a.id, plaidItemId: loginA } }), "move an account with classified rows");
@@ -146,7 +155,7 @@ async function main() {
   const storeA = prismaClassifyStore(as(dbA), a.id, "a");
   const storeB = prismaClassifyStore(as(dbB), b.id, "b");
 
-  const MODELS = ["auditLog", "bankAccount", "bankTransaction", "category", "categoryGroup", "cloverOrder", "cloverPayment", "cloverRefund", "cloverTender", "connector", "jobRun", "monthSnapshot", "rule", "settlement"] as const;
+  const MODELS = ["auditLog", "bankAccount", "bankTransaction", "category", "categoryGroup", "cloverOrder", "cloverPayment", "cloverRefund", "cloverTender", "connector", "jobRun", "monthSnapshot", "rule", "settlement", "statementDocument", "statementLine"] as const;
   assert.deepEqual(MODELS.map((m) => m[0].toUpperCase() + m.slice(1)), Object.keys(SCOPED_MODELS).sort());
   /** Every row of a tenant, read without the client under test. */
   const everything = async (t: SeededTenant) => {

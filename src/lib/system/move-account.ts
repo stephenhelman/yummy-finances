@@ -114,6 +114,9 @@ export async function moveAccount(args: { userId: string; actor: string; account
         // the account, then its rows. Rows follow the account by themselves when it leaves a tenant (ON UPDATE CASCADE); they have
         // to be told when it joins one from nobody's
         await tx.bankAccount.update({ where: { id: accountId }, data: { businessId: toBusinessId } });
+        // statements the same way: documents first, their lines and then the rows that point at them
+        await tx.statementDocument.updateMany({ where: { accountId }, data: { businessId: toBusinessId } });
+        await tx.statementLine.updateMany({ where: { document: { accountId } }, data: { businessId: toBusinessId } });
         await tx.bankTransaction.updateMany({ where: { accountId }, data: { businessId: toBusinessId } });
 
         const payload = { accountId, account: plan.accountName, from: plan.from?.id ?? null, to: plan.to?.id ?? null, rows: plan.rows, manualCategorizationsLost: plan.manual };

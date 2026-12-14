@@ -320,6 +320,7 @@ async function main() {
     const rules = new MemStore(rows);
     let cursor = "";
     const syncStore: SyncStore = {
+      reconcileStatements: async () => new Map(),
       accounts: async () => new Map(ACCOUNTS.map((a) => [`plaid_${a.id}`, { id: a.id, businessId: "t1" }])),
       refreshAccounts: async () => {},
       loadExisting: async (ids) => new Map(rows.filter((r) => ids.includes(r.plaidTransactionId)).map((r) => [r.plaidTransactionId, {
