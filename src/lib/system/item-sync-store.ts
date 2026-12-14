@@ -124,7 +124,8 @@ export function itemSyncStore(itemId: string, refresh: () => Promise<void>, clie
       for (const accountId of new Set(arrived.map((a) => a.accountId))) {
         const mine = arrived.filter((a) => a.accountId === accountId);
         const dates = mine.map((a) => (a.authorizedDate ?? a.date).getTime()).sort((a, b) => a - b);
-        const window = { gte: new Date(dates[0] - MATCH_DAYS * 86_400_000), lte: new Date(dates[dates.length - 1] + MATCH_DAYS * 86_400_000) };
+        // wider than a match: a statement's posting date can be a few days after the purchase date it is matched on
+        const window = { gte: new Date(dates[0] - 2 * MATCH_DAYS * 86_400_000), lte: new Date(dates[dates.length - 1] + 2 * MATCH_DAYS * 86_400_000) };
         const statement = await client.bankTransaction.findMany({ where: { accountId, source: "STATEMENT", supersededAt: null, removedAt: null, date: window } });
         if (!statement.length) continue;
         // already settled on an earlier run: neither side is matched a second time
@@ -133,7 +134,7 @@ export function itemSyncStore(itemId: string, refresh: () => Promise<void>, clie
         const statementById = new Map(statement.filter((s) => !takenStatement.has(s.id)).map((s) => [s.id, s]));
         const plaidById = new Map(mine.filter((m) => !takenPlaid.has(m.id)).map((m) => [m.id, m]));
         const matches = matchRows(
-          [...statementById.values()].map((s) => ({ id: s.id, date: toDay(s.date), amountCents: s.amountCents })),
+          [...statementById.values()].map((s) => ({ id: s.id, date: toDay(s.date), txnDate: s.authorizedDate ? toDay(s.authorizedDate) : null, amountCents: s.amountCents })),
           [...plaidById.values()].map((p) => ({ id: p.id, date: toDay(p.date), authorizedDate: p.authorizedDate ? toDay(p.authorizedDate) : null, amountCents: p.amountCents })),
           // a Plaid row that was here when the statement was imported was weighed then
           { allow: (s, p) => plaidById.get(p)!.createdAt > statementById.get(s)!.createdAt },

@@ -46,23 +46,36 @@ export async function uploadAccounts(scope: TenantScope) {
 }
 
 function linesOf(s: ParsedStatement) {
-  return s.rows.map((r, i) => ({ lineNo: i + 1, page: r.page, section: r.section, date: date(r.date), description: r.description, amountCents: r.amountCents, checkNumber: "checkNumber" in r ? (r.checkNumber ?? null) : null }));
+  return s.rows.map((r, i) => ({ lineNo: i + 1, page: r.page, section: r.section, date: date(r.date), txnDate: "txnDate" in r && r.txnDate ? date(r.txnDate) : null, description: r.description, amountCents: r.amountCents, checkNumber: "checkNumber" in r ? (r.checkNumber ?? null) : null }));
 }
 
-export async function uploadStatement(scope: TenantScope, args: { accountId: string; bytes: Uint8Array; userId: string | null; actor: string }, store: FileStore): Promise<{ id: string; existing: boolean }> {
+export type UploadedPart = { id: string; existing: boolean; last4: string };
+/** An account in the file that this business has no account for: it can be added, or left out. */
+export type UnmatchedPart = { last4: string; bank: string; kind: "checking" | "savings" | "credit card" };
+export type Uploaded = { documents: UploadedPart[]; unmatched: UnmatchedPart[]; alreadyImported: string[] };
+
+function describe(s: ParsedStatement): UnmatchedPart {
+  if (s.format === "boa-checking") return { last4: s.last4, bank: "Bank of America", kind: "checking" };
+  if (s.format === "chase-card") return { last4: s.last4, bank: "Chase", kind: "credit card" };
+  return { last4: s.last4, bank: "Chase", kind: /savings/i.test(s.accountName) ? "savings" : "checking" };
+}
+
+/**
+ * Reads the file and saves one preview per account in it. A file with one account goes to the chosen account (the preview
+ * says so if the numbers differ). Otherwise each account in the file goes to this business's account at that bank with those
+ * last four digits; the ones it has none for are returned, and nothing is saved for them.
+ */
+export async function uploadStatement(scope: TenantScope, args: { accountId: string; bytes: Uint8Array; userId: string | null; actor: string }, store: FileStore): Promise<Uploaded> {
   mayManage(scope);
   const { businessId } = scope;
-  const { bytes, accountId } = args;
-  const account = await scope.db.bankAccount.findFirst({ where: { id: accountId, businessId }, select: { id: true } });
-  if (!account) throw new StatementError("Choose one of this business's accounts.");
+  const { bytes } = args;
+  const accounts = await scope.db.bankAccount.findMany({ where: { businessId }, include: withBank });
+  const chosen = args.accountId ? accounts.find((a) => a.id === args.accountId) : undefined;
+  if (args.accountId && !chosen) throw new StatementError("Choose one of this business's accounts.");
   if (bytes.length > MAX_BYTES) throw new StatementError("That file is over 4 MB.");
   if (Buffer.from(bytes.subarray(0, 5)).toString("latin1") !== "%PDF-") throw new StatementError("That file is not a PDF.");
 
   const sha256 = createHash("sha256").update(bytes).digest("hex");
-  const same = await scope.db.statementDocument.findFirst({ where: { businessId, accountId, sha256 }, select: { id: true, status: true, blobKey: true } });
-  if (same?.status === "IMPORTED") throw new StatementError("This file has already been imported for this account.");
-  if (same?.blobKey) return { id: same.id, existing: true };
-
   let read: Awaited<ReturnType<typeof readStatementFile>>;
   try {
     read = await readStatementFile(bytes, MAX_PAGES);
@@ -72,34 +85,60 @@ export async function uploadStatement(scope: TenantScope, args: { accountId: str
     // the library's own messages can quote the file: keep only the kind of error
     throw new StatementError(`That PDF could not be read (${e instanceof Error ? e.name : "unknown error"}).`);
   }
-  const { statement: s, pageCount } = read;
-  const result = tieOut(s);
+  const { statements, pageCount } = read;
 
-  const blobKey = newBlobKey();
-  await store.put(blobKey, bytes);
-  try {
-    if (same) {
-      // a preview whose original had been deleted: the same file again
-      await scope.db.statementDocument.update({ where: { id: same.id }, data: { blobKey, originalDeletedAt: null } });
-      return { id: same.id, existing: true };
-    }
-    const id = await scope.db.$transaction(async (tx) => {
-      const doc = await tx.statementDocument.create({
-        data: {
-          businessId, accountId, uploadedByUserId: args.userId, format: s.format, parserVersion: PARSER_VERSION, last4: s.last4,
-          periodStart: date(s.periodStart), periodEnd: date(s.periodEnd), openingCents: s.openingCents, closingCents: s.closingCents,
-          tieOut: result, sha256, blobKey, byteSize: bytes.length, pageCount,
-        },
-      });
-      for (const part of chunks(linesOf(s), 500)) await tx.statementLine.createMany({ data: part.map((l) => ({ ...l, businessId, documentId: doc.id })) });
-      await tx.auditLog.create({ data: { businessId, actor: args.actor, action: "statement.upload", entity: "StatementDocument", entityId: doc.id, payload: { accountId, lines: s.rows.length, tieOut: result.ok } } });
-      return doc.id;
-    });
-    return { id, existing: false };
-  } catch (e) {
-    await store.delete(blobKey).catch(() => undefined);
-    throw e;
+  const out: Uploaded = { documents: [], unmatched: [], alreadyImported: [] };
+  const targets: { statement: ParsedStatement; accountId: string }[] = [];
+  for (const s of statements) {
+    const part = describe(s);
+    const fits = accounts.filter((a) => a.mask === s.last4 && a.type === (part.kind === "credit card" ? "credit" : "depository") && institutionOf(a).toLowerCase().includes(part.bank.toLowerCase()));
+    const account = statements.length === 1 && chosen ? chosen : (fits.find((a) => a.id === chosen?.id) ?? (fits.length === 1 ? fits[0] : undefined));
+    // two accounts in a file never go to the same account here
+    if (!account || targets.some((t) => t.accountId === account.id)) out.unmatched.push(part);
+    else targets.push({ statement: s, accountId: account.id });
   }
+
+  for (const { statement: s, accountId } of targets) {
+    const same = await scope.db.statementDocument.findFirst({ where: { businessId, accountId, sha256 }, select: { id: true, status: true, blobKey: true } });
+    if (same?.status === "IMPORTED") {
+      out.alreadyImported.push(s.last4);
+      continue;
+    }
+    if (same?.blobKey) {
+      out.documents.push({ id: same.id, existing: true, last4: s.last4 });
+      continue;
+    }
+    // each preview keeps its own copy of the file, so deleting one never takes another's away
+    const blobKey = newBlobKey();
+    await store.put(blobKey, bytes);
+    try {
+      if (same) {
+        // a preview whose original had been deleted: the same file again
+        await scope.db.statementDocument.update({ where: { id: same.id }, data: { blobKey, originalDeletedAt: null } });
+        out.documents.push({ id: same.id, existing: true, last4: s.last4 });
+        continue;
+      }
+      const result = tieOut(s);
+      const id = await scope.db.$transaction(async (tx) => {
+        const doc = await tx.statementDocument.create({
+          data: {
+            businessId, accountId, uploadedByUserId: args.userId, format: s.format, parserVersion: PARSER_VERSION, last4: s.last4,
+            periodStart: date(s.periodStart), periodEnd: date(s.periodEnd), openingCents: s.openingCents, closingCents: s.closingCents,
+            tieOut: result, sha256, blobKey, byteSize: bytes.length, pageCount,
+          },
+        });
+        for (const part of chunks(linesOf(s), 500)) await tx.statementLine.createMany({ data: part.map((l) => ({ ...l, businessId, documentId: doc.id })) });
+        await tx.auditLog.create({ data: { businessId, actor: args.actor, action: "statement.upload", entity: "StatementDocument", entityId: doc.id, payload: { accountId, lines: s.rows.length, tieOut: result.ok } } });
+        return doc.id;
+      });
+      out.documents.push({ id, existing: false, last4: s.last4 });
+    } catch (e) {
+      await store.delete(blobKey).catch(() => undefined);
+      throw e;
+    }
+  }
+  if (!out.documents.length && !out.unmatched.length) throw new StatementError("This file has already been imported for this account.");
+  return out;
 }
 
 type Reader = Pick<TenantDb, "bankAccount" | "bankTransaction" | "monthSnapshot" | "statementDocument" | "statementLine">;
@@ -124,7 +163,7 @@ async function planFor(db: Reader, businessId: string, timezone: string, documen
     tieOutOk: (doc.tieOut as unknown as TieOut).ok === true,
     account: { institution: institutionOf(account), type: account.type, mask: account.mask, connected: !!account.plaidItemId, lastSyncDay: account.plaidItem?.lastSyncAt ? dayIn(account.plaidItem.lastSyncAt, timezone) : null },
     otherMasks: others.map((o) => o.mask).filter((m): m is string => !!m),
-    lines: lines.map((l) => ({ id: l.id, lineNo: l.lineNo, date: day(l.date), amountCents: l.amountCents, description: l.description })),
+    lines: lines.map((l) => ({ id: l.id, lineNo: l.lineNo, date: day(l.date), txnDate: l.txnDate ? day(l.txnDate) : null, amountCents: l.amountCents, description: l.description })),
     plaidRows: rows.map((r) => ({ id: r.id, date: day(r.date), authorizedDate: r.authorizedDate ? day(r.authorizedDate) : null, amountCents: r.amountCents, description: r.rawDescription })),
     lockedMonths: new Set(locked.map((l) => l.month)),
     imported: imported.map((d) => ({ from: day(d.periodStart), to: day(d.periodEnd) })),
@@ -204,7 +243,7 @@ export async function importStatement(scope: TenantScope, timezone: string, args
         const skipped = lines.filter((l) => plan.fates.get(l.id) !== "new");
         for (const part of chunks(fresh, 500)) {
           await tx.bankTransaction.createMany({
-            data: part.map((l) => ({ businessId, accountId: doc.accountId, source: "STATEMENT" as const, statementLineId: l.id, date: l.date, amountCents: l.amountCents, rawDescription: l.description })),
+            data: part.map((l) => ({ businessId, accountId: doc.accountId, source: "STATEMENT" as const, statementLineId: l.id, date: l.date, authorizedDate: l.txnDate, amountCents: l.amountCents, rawDescription: l.description })),
           });
         }
         for (const [disposition, set] of [["IMPORTED", fresh], ["SKIPPED_OVERLAP", skipped]] as const) {
@@ -277,16 +316,21 @@ export async function deleteStatement(scope: TenantScope, args: { documentId: st
   return { ok: true, rows: done.rows, fileLeft, rulesFailed: !(await rulesAround(scope, done.dates)) };
 }
 
-/** Deletes the original file only: the statement and its transactions stay. */
+/**
+ * Deletes the original file only: the statements and their transactions stay. A file with several accounts has a copy per
+ * statement; all of this business's copies go.
+ */
 export async function deleteOriginal(scope: TenantScope, args: { documentId: string; actor: string }, store: FileStore, now = new Date()): Promise<void> {
   mayManage(scope);
   const { businessId } = scope;
-  const doc = await scope.db.statementDocument.findFirst({ where: { id: args.documentId, businessId }, select: { id: true, blobKey: true } });
+  const doc = await scope.db.statementDocument.findFirst({ where: { id: args.documentId, businessId }, select: { id: true, sha256: true } });
   if (!doc) throw new StatementError("That statement was not found.");
-  if (!doc.blobKey) return;
-  await store.delete(doc.blobKey);
-  await scope.db.statementDocument.update({ where: { id: doc.id }, data: { blobKey: null, originalDeletedAt: now } });
-  await scope.db.auditLog.create({ data: { businessId, actor: args.actor, action: "statement.delete_original", entity: "StatementDocument", entityId: doc.id } });
+  const copies = await scope.db.statementDocument.findMany({ where: { businessId, sha256: doc.sha256, blobKey: { not: null } }, select: { id: true, blobKey: true } });
+  for (const copy of copies) {
+    await store.delete(copy.blobKey!);
+    await scope.db.statementDocument.update({ where: { id: copy.id }, data: { blobKey: null, originalDeletedAt: now } });
+    await scope.db.auditLog.create({ data: { businessId, actor: args.actor, action: "statement.delete_original", entity: "StatementDocument", entityId: copy.id } });
+  }
 }
 
 export async function readOriginal(scope: TenantScope, documentId: string, store: FileStore): Promise<{ bytes: Uint8Array; filename: string } | null> {

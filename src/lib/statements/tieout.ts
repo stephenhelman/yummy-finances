@@ -1,6 +1,6 @@
 // Does a parsed statement add up? Every check is to the cent. Any failure here blocks an import; the daily balances are an
 // extra look that reports but does not block. Messages carry differences and counts, never the statement's own figures.
-import { CARD_TYPES, SECTIONS, type BoaStatement, type ChaseStatement, type ParsedStatement, type Section } from "@/lib/statements/types";
+import { CARD_TYPES, CHECKING_SECTIONS, SECTIONS, type BoaStatement, type ChaseCheckingStatement, type ChaseStatement, type ParsedStatement, type Section } from "@/lib/statements/types";
 
 export type Check = { name: string; ok: boolean; detail?: string };
 export type TieOut = { ok: boolean; checks: Check[]; extra: Check[]; rowCounts: Record<string, number> };
@@ -10,7 +10,7 @@ const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
 const equal = (name: string, got: number, want: number): Check => ({ name, ok: got === want, ...(got === want ? {} : { detail: `off by ${money(got - want)}` }) });
 
 export function tieOut(s: ParsedStatement): TieOut {
-  return s.format === "boa-checking" ? tieOutChecking(s) : tieOutCard(s);
+  return s.format === "boa-checking" ? tieOutChecking(s) : s.format === "chase-card" ? tieOutCard(s) : tieOutChaseChecking(s);
 }
 
 /** The checks every format ends with. */
@@ -30,6 +30,58 @@ function tieOutCard(s: ChaseStatement): TieOut {
   ];
   const rowCounts = Object.fromEntries(CARD_TYPES.map((k) => [k, rowsOf(k).length]));
   return { ok: checks.every((c) => c.ok), checks, extra: [], rowCounts };
+}
+
+function tieOutChaseChecking(s: ChaseCheckingStatement): TieOut {
+  // as printed: money in positive
+  const printed = (rows: ChaseCheckingStatement["rows"]) => -sum(rows.map((r) => r.amountCents)) || 0;
+  const rowCounts: Record<string, number> = {};
+  const checks: Check[] = [
+    equal("summary: beginning + sections = ending", s.openingCents + sum(CHECKING_SECTIONS.map((k) => s.summary[k])), s.closingCents),
+    equal("rows: beginning + every row = ending", s.openingCents + printed(s.rows), s.closingCents),
+  ];
+  // one table of signed rows: there are no sections to compare, so money in, money out and the running balance are
+  const detail = s.rows.filter((r) => r.section === "detail");
+  if (detail.length) {
+    const lines = CHECKING_SECTIONS.map((k) => s.summary[k]);
+    const moved = s.rows.map((r) => -r.amountCents || 0);
+    checks.push(equal("money in: rows = summary", sum(moved.filter((c) => c > 0)), sum(lines.filter((c) => c > 0))));
+    checks.push(equal("money out: rows = summary", sum(moved.filter((c) => c < 0)), sum(lines.filter((c) => c < 0))));
+    let balance = s.openingCents;
+    let off = 0;
+    for (const r of s.rows) {
+      balance -= r.amountCents;
+      if (r.balanceCents !== balance) off++;
+      balance = r.balanceCents ?? balance;
+    }
+    checks.push({ name: "running balance after every row", ok: !off, ...(off ? { detail: `${off} rows differ` } : {}) });
+    rowCounts.detail = detail.length;
+  }
+  for (const k of detail.length ? [] : CHECKING_SECTIONS) {
+    const rows = s.rows.filter((r) => r.section === k);
+    rowCounts[k] = rows.length;
+    checks.push(equal(`${k}: rows = summary`, printed(rows), s.summary[k]));
+    const total = s.sectionTotals[k];
+    // the Total line is printed unsigned
+    if (total !== undefined) checks.push(equal(`${k}: rows = section total`, Math.abs(printed(rows)), Math.abs(total)));
+    else if (s.summary[k] !== 0 || rows.length) checks.push({ name: `${k}: rows = section total`, ok: false, detail: "no total line found" });
+  }
+  if (s.table) {
+    checks.push(equal("first page: beginning balance = account summary", s.table.openingCents, s.openingCents));
+    checks.push(equal("first page: ending balance = account summary", s.table.closingCents, s.closingCents));
+  }
+  if (s.tableTotal) {
+    checks.push(equal("first page: beginning balances = total", s.tableTotal.openingOffCents, 0));
+    checks.push(equal("first page: ending balances = total", s.tableTotal.closingOffCents, 0));
+  }
+  checks.push(...readChecks(s));
+
+  const extra: Check[] = [];
+  if (s.dailyBalances.length) {
+    const off = s.dailyBalances.filter((d) => s.openingCents + printed(s.rows.filter((r) => r.date <= d.date)) !== d.balanceCents);
+    extra.push({ name: `daily ending balances (${s.dailyBalances.length} days)`, ok: !off.length, ...(off.length ? { detail: `${off.length} days differ` } : {}) });
+  }
+  return { ok: checks.every((c) => c.ok), checks, extra, rowCounts };
 }
 
 function tieOutChecking(s: BoaStatement): TieOut {

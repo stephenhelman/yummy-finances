@@ -55,5 +55,7 @@ export async function addStatementAccountAction(formData: FormData): Promise<voi
     error = e instanceof Error && e.name === "Error" ? e.message : "The account was not added.";
   }
   revalidatePath("/banks");
-  redirect(withMessage("/banks", error ? "error" : "notice", error ?? "Added. Upload its statements on that business\u2019s Statements page."));
+  // the form on a business's Statements page asks to come back to it; only such a path is followed
+  const back = /^\/t\/[a-z0-9-]+\/statements$/.test(field(formData, "back")) ? field(formData, "back") : null;
+  redirect(withMessage(back ?? "/banks", error ? "error" : "notice", error ?? (back ? "Added. Upload the file again to include it." : "Added. Upload its statements on that business\u2019s Statements page.")));
 }

@@ -481,7 +481,7 @@ model StatementDocument {
   tenantAccount     BankAccount?    @relation("tenantStatementAccount", fields: [businessId, accountId], references: [businessId, id], onDelete: Restrict, onUpdate: Cascade)
   uploadedByUserId  String?
   uploadedBy        User?           @relation(fields: [uploadedByUserId], references: [id], onDelete: Restrict)
-  format            String // "boa-checking" | "chase-card"
+  format            String // "boa-checking" | "chase-card" | "chase-checking"
   parserVersion     Int
   last4             String
   periodStart       DateTime        @db.Date
@@ -518,7 +518,8 @@ model StatementLine {
   lineNo         Int // position in the statement: two identical purchases are two lines
   page           Int
   section        String
-  date           DateTime                  @db.Date // as printed: posting date (BoA), transaction date (Chase)
+  date           DateTime                  @db.Date // as printed: posting date (BoA, Chase checking), transaction date (Chase card)
+  txnDate        DateTime?                 @db.Date // a card purchase on a checking statement: the day it was made
   description    String
   amountCents    Int // positive = money out
   checkNumber    String?

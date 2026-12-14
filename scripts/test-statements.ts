@@ -10,6 +10,7 @@ import { gaps, monthCover } from "../src/lib/statements/coverage";
 import { SESSION_COOKIE, createSessionToken } from "../src/lib/session";
 import type { FileStore } from "../src/lib/statements/blob";
 import { buildBoa, toPdf, FEBRUARY, JANUARY } from "./fixtures/boa";
+import { buildChaseChecking, CHECKING_DEC } from "./fixtures/chase-checking";
 import { tenantHarness } from "./lib/tenant-harness";
 
 let cookie: string | undefined;
@@ -52,6 +53,10 @@ function pure() {
   const lines = [{ id: "a", date: "2025-03-07", amountCents: 500 }, { id: "b", date: "2025-03-11", amountCents: 500 }, { id: "c", date: "2025-03-11", amountCents: 500 }, { id: "d", date: "2025-03-01", amountCents: 500 }, { id: "e", date: "2025-03-07", amountCents: 501 }];
   assert.deepEqual([...matchRows(lines, plaid)].sort(), [["a", "p1"], ["b", "p2"]], "authorized date first, one to one, same amount");
   assert.equal(matchRows([{ id: "x", date: "2025-03-16", amountCents: 500 }], plaid).size, 0, "six days is too far");
+  // a card purchase posted late: its own date is compared with the authorized date, its posting date with a posted date
+  const late = { id: "y", date: "2025-03-14", txnDate: "2025-03-07", amountCents: 500 };
+  assert.deepEqual([...matchRows([late], [plaid[0]])], [["y", "p1"]]);
+  assert.deepEqual([...matchRows([late], [plaid[1]])], [["y", "p2"]]);
 
   assert.equal(monthCover([{ from: "2025-03-01", to: "2025-03-15" }, { from: "2025-03-16", to: "2025-04-02" }], "2025-03"), "full");
   assert.equal(monthCover([{ from: "2025-03-02", to: "2025-03-31" }], "2025-03"), "partial");
@@ -94,7 +99,8 @@ async function main() {
     const banks = userBanks(owner.id);
     const newAccount = (businessId: string, mask: string, type: "depository" | "credit" = "depository") =>
       banks.createStatementAccount(actor, { businessId, institutionName: "Bank of America", name: `Statements ${mask}`, mask, type, subtype: type === "credit" ? "credit card" : "checking" });
-    const upload = (accountId: string, bytes: Uint8Array, s = scope) => service.uploadStatement(s, { accountId, bytes, userId: owner.id, actor }, store);
+    const uploadAll = (accountId: string, bytes: Uint8Array, s = scope) => service.uploadStatement(s, { accountId, bytes, userId: owner.id, actor }, store);
+    const upload = async (accountId: string, bytes: Uint8Array, s = scope) => (await uploadAll(accountId, bytes, s)).documents[0];
     const importIt = (documentId: string, confirmed = {}, s = scope) => service.importStatement(s, TZ, { documentId, actor, confirmed });
     const rowsOf = (documentId: string) => client.bankTransaction.findMany({ where: { statementLine: { documentId } }, orderBy: [{ date: "asc" }, { amountCents: "asc" }] });
     const codes = async (documentId: string) => (await service.loadPreview(scope, TZ, documentId))!.plan!.blocks.map((b) => b.code);
@@ -287,6 +293,33 @@ async function main() {
     const boa = months.map((m) => [m.month, m.accounts.find((a) => a.name.includes("2222"))?.cover ?? "full"]);
     assert.deepEqual(boa, [["2022-12", "none"], ["2023-01", "full"]]);
     console.log("ok  coverage per month from the connection and the imported statements");
+
+    // ---- one file, several accounts: a preview each, matched by their numbers; unknown ones are left to add or skip
+    const chase = (mask: string) => banks.createStatementAccount(actor, { businessId: shop.id, institutionName: "Chase", name: `Chase ${mask}`, mask, type: "depository", subtype: "checking" });
+    const checking = await chase("3333");
+    const both = buildChaseChecking(CHECKING_DEC);
+    const half = await uploadAll("", both);
+    assert.deepEqual([half.documents.map((d) => d.last4), half.unmatched], [["3333"], [{ last4: "4444", bank: "Chase", kind: "savings" }]]);
+    assert.equal((await client.statementDocument.findUniqueOrThrow({ where: { id: half.documents[0].id } })).accountId, checking.id);
+    const nobody = await uploadAll("", both, theirs);
+    assert.deepEqual([nobody.documents, nobody.unmatched.map((u) => u.last4)], [[], ["3333", "4444"]], "another tenant's accounts are never matched");
+    const savingsChase = await chase("4444");
+    const all = await uploadAll("", both);
+    assert.deepEqual(all.documents.map((d) => [d.last4, d.existing]), [["3333", true], ["4444", false]]);
+    const [one, two] = await Promise.all(all.documents.map((d) => client.statementDocument.findUniqueOrThrow({ where: { id: d.id } })));
+    assert.deepEqual([one.sha256 === two.sha256, two.accountId, one.blobKey === two.blobKey], [true, savingsChase.id, false]);
+    assert.deepEqual([await codes(one.id), await codes(two.id)], [[], []]);
+    assert.ok((await importIt(one.id)).ok);
+    const bought = await client.bankTransaction.findFirstOrThrow({ where: { accountId: checking.id, amountCents: 6_000 } });
+    assert.deepEqual([bought.date.toISOString().slice(0, 10), bought.authorizedDate?.toISOString().slice(0, 10)], ["2026-01-02", "2025-12-31"]);
+    assert.equal((await client.statementDocument.findUniqueOrThrow({ where: { id: two.id } })).status, "PREVIEW", "import is per account");
+    const empty = await importIt(two.id);
+    assert.ok(empty.ok && empty.imported === 0, "an account with no activity");
+    await assert.rejects(upload("", both), /already been imported/);
+    assert.ok(files.has(two.blobKey!));
+    await service.deleteOriginal(scope, { documentId: one.id, actor }, store);
+    assert.ok(!files.has(one.blobKey!) && !files.has(two.blobKey!), "every copy of the file goes");
+    console.log("ok  several accounts in one file: a preview and an import each, matched by number");
 
     const audit = JSON.stringify(await client.auditLog.findMany());
     for (const words of ["LANDLORD", "PAYOUTCO", "1111"]) assert.ok(!audit.includes(words), `the audit log quotes a statement: ${words}`);

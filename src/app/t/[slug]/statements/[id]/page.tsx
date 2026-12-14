@@ -88,7 +88,7 @@ export default async function StatementPage({ params, searchParams }: { params: 
   const removal = await planDelete(scope.db, business.id, doc.id);
   const imported = doc.status === "IMPORTED";
 
-  const asLine = (l: (typeof lines)[number]): PlanLine => ({ id: l.id, lineNo: l.lineNo, date: day(l.date), amountCents: l.amountCents, description: l.description });
+  const asLine = (l: (typeof lines)[number]): PlanLine => ({ id: l.id, lineNo: l.lineNo, date: day(l.date), txnDate: l.txnDate ? day(l.txnDate) : null, amountCents: l.amountCents, description: l.description });
   const fresh = lines.filter((l) => (plan ? plan.fates.get(l.id) === "new" : l.disposition === "IMPORTED")).map(asLine);
   const skipped = lines.filter((l) => !plan && l.disposition === "SKIPPED_OVERLAP").map(asLine);
   const hard = plan?.blocks.filter((b) => !b.override) ?? [];
@@ -171,7 +171,7 @@ export default async function StatementPage({ params, searchParams }: { params: 
             <div><a className="btn btn-secondary btn-sm" href={tenantApiPath(business.slug, `/statements/${doc.id}/file`)} download>Download PDF</a></div>
             <form action={deleteOriginalAction.bind(null, business.slug)}>
               <input type="hidden" name="documentId" value={doc.id} />
-              <button type="submit" className="btn btn-secondary btn-sm">Delete the original (keeps the transactions)</button>
+              <button type="submit" className="btn btn-secondary btn-sm">Delete the original file (keeps the transactions)</button>
             </form>
           </>
         ) : (

@@ -478,13 +478,14 @@ Rolling the app back is safe: nothing creates a statement-only account or a stat
 
 ## Statement uploads, part 2: upload, import, coverage
 
-Three migrations: `20261217000000_statements`, `20261218000000_superseded_by` and
-`20261219000000_statement_line_key_at_commit`. They add tables, a column and keys; no row changes. The new app does not
+Four migrations: `20261217000000_statements`, `20261218000000_superseded_by`,
+`20261219000000_statement_line_key_at_commit` and `20261220000000_statement_txn_date`. They add tables, columns and keys; no
+row changes. The new app does not
 work without them.
 
 1. Create a **private** Vercel Blob store and set `BLOB_READ_WRITE_TOKEN` for **Production only**.
 2. Take a Neon snapshot of production.
-3. `npm run db:status -- --target prod` should list exactly those three (plus part 1's two, if not yet applied), then
+3. `npm run db:status -- --target prod` should list exactly those four (plus part 1's two, if not yet applied), then
    `npm run db:deploy -- --target prod`.
 4. Deploy, then run the preflight: `statements: file storage` must pass.
 5. Upload one statement and read the preview before importing anything.

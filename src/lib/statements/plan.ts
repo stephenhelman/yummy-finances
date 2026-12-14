@@ -4,7 +4,7 @@ import { normalizeDescriptor } from "@/lib/rules/normalize";
 import { intervalsOf, monthCover, type Cover, type Interval } from "@/lib/statements/coverage";
 import { MATCH_DAYS, addDays, dayNumber, matchRows, type PlaidSide } from "@/lib/statements/match";
 
-export type PlanLine = { id: string; lineNo: number; date: string; amountCents: number; description: string };
+export type PlanLine = { id: string; lineNo: number; date: string; txnDate?: string | null; amountCents: number; description: string };
 export type PlanRow = PlaidSide & { description: string };
 
 export type PlanInput = {
@@ -55,6 +55,7 @@ export type Plan = {
 const FORMATS: Record<string, { bank: RegExp; type: string; name: string }> = {
   "boa-checking": { bank: /bank of america/i, type: "depository", name: "a Bank of America checking or savings account" },
   "chase-card": { bank: /chase/i, type: "credit", name: "a Chase credit card" },
+  "chase-checking": { bank: /chase/i, type: "depository", name: "a Chase checking or savings account" },
 };
 
 function monthsBetween(from: string, to: string): string[] {

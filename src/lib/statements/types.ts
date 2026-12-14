@@ -64,7 +64,39 @@ export type ChaseStatement = StatementBase & {
   rows: CardRow[];
 };
 
-export type ParsedStatement = BoaStatement | ChaseStatement;
+// Chase checking and savings. A file can hold several accounts: each is a statement of its own.
+export type CheckingSection = "deposits" | "checks" | "card" | "electronic" | "other" | "fees";
+export const CHECKING_SECTIONS: readonly CheckingSection[] = ["deposits", "checks", "card", "electronic", "other", "fees"];
+
+export type CheckingRow = {
+  /** "detail": a single "Transaction Detail" table with signed amounts and a running balance, as savings accounts print. */
+  section: CheckingSection | "detail";
+  page: number;
+  date: string; // YYYY-MM-DD, the date the bank posted it
+  /** A card purchase: the day it was made, printed in its description. */
+  txnDate?: string;
+  description: string;
+  amountCents: number; // positive = money out
+  checkNumber?: string;
+  /** "detail" rows: the balance printed beside the row. */
+  balanceCents?: number;
+};
+
+export type ChaseCheckingStatement = StatementBase & {
+  format: "chase-checking";
+  /** The product name from the first page's table, when there is one. */
+  accountName: string;
+  summary: Record<CheckingSection, number>;
+  sectionTotals: Partial<Record<CheckingSection, number>>;
+  /** This account's line in the table of accounts on page 1. */
+  table?: { openingCents: number; closingCents: number };
+  /** How far the table's accounts are from its Total line. */
+  tableTotal?: { openingOffCents: number; closingOffCents: number };
+  dailyBalances: { date: string; balanceCents: number }[];
+  rows: CheckingRow[];
+};
+
+export type ParsedStatement = BoaStatement | ChaseStatement | ChaseCheckingStatement;
 
 /** The file is not a statement this code reads. The message never quotes the document. */
 export class UnknownFormat extends Error {
