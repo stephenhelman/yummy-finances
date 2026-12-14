@@ -5,6 +5,8 @@ import { LOCAL_SALES_TAX_RATE_LABEL, formatDateTime, monthLabel, percent } from 
 import { formatCents } from "@/lib/money";
 import { tenantPath } from "@/lib/paths";
 import type { RevenueResult } from "@/lib/revenue";
+import type { Report } from "@/lib/report/pnl";
+import { wording, type Variant } from "@/lib/report/variant";
 
 export function CloverCardSkeleton() {
   return (
@@ -148,7 +150,8 @@ export function RevenueCard({ title, subtitle, revenue }: { title: string; subti
 }
 
 /** Plain-language tax note for the owner. Shown when either month's effective rate looks too high. */
-export function TaxNote({ months }: { months: RevenueResult[] }) {
+export function TaxNote({ months, expectedRateBps }: { months: RevenueResult[]; expectedRateBps: number | null }) {
+  const expected = expectedRateBps === null ? LOCAL_SALES_TAX_RATE_LABEL : `${expectedRateBps / 100}%`;
   const flagged = months.filter((m) => m.warnings.some((w) => w.code === "HIGH_EFFECTIVE_TAX_RATE") && m.effectiveTaxRate !== null);
   if (!flagged.length) return null;
   return (
@@ -156,7 +159,7 @@ export function TaxNote({ months }: { months: RevenueResult[] }) {
       <strong>Sales tax looks high</strong>
       {flagged.map((m) => (
         <p key={m.month}>
-          {flagged.length > 1 ? `${monthLabel(m.month)}: ` : ""}Sales tax collected is {percent(m.effectiveTaxRate!)} of sales; El Paso&rsquo;s rate is {LOCAL_SALES_TAX_RATE_LABEL}.
+          {flagged.length > 1 ? `${monthLabel(m.month)}: ` : ""}Sales tax collected is {percent(m.effectiveTaxRate!)} of sales; the expected rate is {expected}.
         </p>
       ))}
       <p>Ask your accountant to review your Clover tax settings.</p>
@@ -164,16 +167,17 @@ export function TaxNote({ months }: { months: RevenueResult[] }) {
   );
 }
 
-export function ReportsCard({ base, month }: { base: string; month: string }) {
+export function ReportsCard({ base, month, variant }: { base: string; month: string; variant: Variant }) {
+  const personal = variant.layout === "PERSONAL";
   return (
     <section className="card" aria-labelledby="reports-h">
       <div className="card-title">
-        <h2 id="reports-h">Profit and loss</h2>
-        <span className="badge badge-neutral">Draft</span>
+        <h2 id="reports-h">{wording(variant).title}</h2>
+        {personal ? null : <span className="badge badge-neutral">Draft</span>}
       </div>
-      <p className="muted">The report as your accountant lays it out, for {monthLabel(month, true)} so far.</p>
+      <p className="muted">{personal ? "" : "The report as your accountant lays it out, "}{personal ? "For " : "for "}{monthLabel(month, true)} so far.</p>
       <div className="row">
-        <Link href={`${base}/reports/${month}`} className="btn btn-secondary">Open draft</Link>
+        <Link href={`${base}/reports/${month}`} className="btn btn-secondary">{personal ? "Open this month" : "Open draft"}</Link>
         <Link href={`${base}/reports/year`} className="btn btn-ghost">Year to date</Link>
         <Link href={`${base}/reports`} className="btn btn-ghost">All months</Link>
       </div>
@@ -205,6 +209,20 @@ export function ReviewCard({ base, data }: { base: string; data: ReviewCardData 
         <div><dt>Earlier in {data.year}</dt><dd>{backlog}</dd></div>
       </dl>
       <Link href={`${base}/review?month=${data.month}`} className="btn btn-primary">{data.yearCount === 0 ? "Open review" : "Start reviewing"}</Link>
+    </section>
+  );
+}
+
+export function SummaryCard({ title, report }: { title: string; report: Report }) {
+  const w = wording(report);
+  return (
+    <section className="card" aria-labelledby={`sum-${report.label}`}>
+      <h2 id={`sum-${report.label}`}>{title}</h2>
+      <dl className="kv">
+        {w.hasIncome ? <div><dt>{w.gross}</dt><dd>{formatCents(report.revenue.grossRevenueCents)}</dd></div> : null}
+        <div className={w.hasIncome ? undefined : "kv-main"}><dt>{w.totalExpenses}</dt><dd>{formatCents(report.expenses.totalCents)}</dd></div>
+        {w.hasIncome ? <div className="kv-main"><dt>{w.net}</dt><dd>{formatCents(report.netIncomeCents)}</dd></div> : null}
+      </dl>
     </section>
   );
 }

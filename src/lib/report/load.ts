@@ -4,6 +4,8 @@ import { asReport } from "@/lib/report";
 import { discountsForMonth } from "@/lib/report/discounts";
 import { buildReport, type Report, type ReportCategory, type ReportTxn } from "@/lib/report/pnl";
 import { loadMonthRevenue } from "@/lib/revenue-db";
+import { computeRevenue } from "@/lib/revenue";
+import { variantOf, type TenantKind } from "@/lib/report/variant";
 import { requireClassification } from "@/lib/rules/readiness";
 import type { Kind } from "@/lib/rules/types";
 import { KINDS } from "@/lib/rules/types";
@@ -12,7 +14,8 @@ import { KINDS } from "@/lib/rules/types";
 // numbers that were sent), never recomputed.
 
 const KIND_SET = new Set<string>(KINDS);
-type Business = { id: string; timezone: string; salesTaxInRevenue: boolean };
+export type ReportTenant = { id: string; timezone: string; salesTaxInRevenue: boolean; salesTaxWarnRateBps?: number | null } & TenantKind;
+type Business = ReportTenant;
 
 type Client = Pick<PrismaClient, "auditLog" | "bankTransaction" | "category" | "cloverOrder" | "cloverPayment" | "cloverRefund" | "monthSnapshot">;
 
@@ -38,10 +41,14 @@ export async function loadReport(db: Client, business: Business, month: string):
 /** The month as it would be reported right now, from the live data (never from a snapshot). */
 export async function buildLiveReport(db: Client, business: Business, month: string): Promise<Report> {
   const { start, end } = monthBounds(month, business.timezone);
+  const variant = variantOf(business);
+  const pos = variant.layout === "PNL" && variant.income === "POS";
   const civil = { gte: new Date(`${month}-01T00:00:00Z`), lt: nextMonth(month) };
 
   const [revenue, payments, categories, bank] = await Promise.all([
-    loadMonthRevenue(db, { businessId: business.id, timezone: business.timezone, month }),
+    pos
+      ? loadMonthRevenue(db, { businessId: business.id, timezone: business.timezone, month, warnRateBps: business.salesTaxWarnRateBps })
+      : computeRevenue({ month, timezone: business.timezone, payments: [], refunds: [] }), // no Clover lines, whatever rows are lying around
     db.cloverPayment.findMany({ where: { businessId: business.id, saleTime: { gte: start, lt: end } }, select: { orderId: true, amountCents: true, taxCents: true, result: true, excluded: true, saleTime: true } }),
     db.category.findMany({ where: { businessId: business.id }, include: { group: true } }),
     db.bankTransaction.findMany({
@@ -71,7 +78,7 @@ export async function buildLiveReport(db: Client, business: Business, month: str
 
   return buildReport({
     label: month, revenue, discountsCents: discounts.discountCents, ordersMissing: discounts.ordersMissing, discountAnomalies: discounts.anomalies,
-    categories: reportCats, txns, salesTaxInRevenue: business.salesTaxInRevenue,
+    categories: reportCats, txns, salesTaxInRevenue: business.salesTaxInRevenue, ...variant,
   });
 }
 

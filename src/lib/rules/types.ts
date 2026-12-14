@@ -1,7 +1,9 @@
+import type { IncomeSource } from "@/lib/report/variant";
 // Transaction kinds, rules and decisions for the categorization engine (pure types, no I/O).
 //
 // HARD RULES, enforced in code (see engine.ts and validateRule):
-//  - No bank inflow is ever revenue. Revenue comes from Clover only; there is no "revenue" kind here.
+//  - For a tenant that sells through a POS (the shop), no bank inflow is ever revenue: revenue comes from Clover only.
+//    Only a BANK-income tenant's rules (and a person's own pick) may file a deposit as income (OTHER_INCOME).
 //  - Only EXPENSE and VENDOR_REFUND reach Net Income. Every other kind is outside the P&L (it may still name a report line).
 //  - EXPENSE applies to outflows only, VENDOR_REFUND to inflows only.
 
@@ -18,7 +20,7 @@ export const KINDS = [
   "VENDOR_REFUND",
   "OTHER_INFLOW",
   "DONATION", // money out to a charity: outside the P&L, deliberately not an owner draw
-  "OTHER_INCOME", // set only by a person picking an income category on an inflow; a rule can never produce it (validateRule)
+  "OTHER_INCOME", // a person picking an income category on an inflow, or a rule of a BANK-income tenant (validateRule)
 ] as const;
 export type Kind = (typeof KINDS)[number];
 
@@ -103,7 +105,7 @@ export function directionOf(amountCents: number): "in" | "out" {
 }
 
 /** Problems with a rule definition (empty = valid). Enforces the P&L hard rules. */
-export function validateRule(r: RuleDef): string[] {
+export function validateRule(r: RuleDef, incomeSource: IncomeSource = "POS"): string[] {
   const errs: string[] = [];
   if (!r.pattern) errs.push("pattern is empty");
   if (r.matchType === "REGEX") {
@@ -115,7 +117,10 @@ export function validateRule(r: RuleDef): string[] {
   } else if (r.target === "normalized" && r.pattern !== r.pattern.toUpperCase()) {
     errs.push("pattern must be uppercase");
   }
-  if (r.kind === "OTHER_INCOME") errs.push("OTHER_INCOME is chosen by a person, never by a rule (no bank inflow becomes income automatically)");
+  if (r.kind === "OTHER_INCOME") {
+    if (incomeSource !== "BANK") errs.push("OTHER_INCOME is chosen by a person, never by a rule (no bank inflow becomes income automatically)");
+    else if (!r.categoryName) errs.push("OTHER_INCOME needs a category");
+  }
   const pnl = PNL_KINDS.has(r.kind);
   if (pnl && !r.categoryName) errs.push(`${r.kind} needs a category`);
   // A category may ride along on the other kinds (Other Transfers, Personal: Misc, Donations): it only says which report

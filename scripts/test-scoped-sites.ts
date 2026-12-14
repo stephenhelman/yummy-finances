@@ -83,6 +83,7 @@ async function main() {
       ["reports/year/page", {}, { year: MONTH.slice(0, 4) }, "VIEWER"],
       ["reports/[month]/lock/page", { month: MONTH }, {}, "ADMIN"],
       ["reports/file-past/page", {}, { from: MONTH, to: MONTH }, "ADMIN"],
+      ["settings/page", {}, {}, "ADMIN"],
     ];
     const render = async (file: string, slug: string, params: Record<string, string>, query: Record<string, string>) => {
       path = `/t/${slug}`;
@@ -102,7 +103,8 @@ async function main() {
         let html = "";
         for (const [file, params, query, need] of PAGES) {
           if (role === "VIEWER" && need === "ADMIN") continue;
-          const out = await render(file, slug, params, query);
+          // the header's switcher names the person's other tenants on purpose (test-tenant-admin checks it lists only theirs)
+          const out = (await render(file, slug, params, query)).replace(/<details class="switcher">[\s\S]*?<\/details>/, "");
           for (const mark of marks(theirs)) assert.ok(!out.includes(mark), `${role} ${slug} ${file} shows the other tenant's ${mark}`);
           html += out;
         }

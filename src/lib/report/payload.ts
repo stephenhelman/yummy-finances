@@ -1,6 +1,7 @@
 import type { MonthlyReportPayload } from "@/lib/apps-script";
 import type { Report, ReportGroup, ReportLine } from "@/lib/report/pnl";
-import { RATIO_LABELS } from "@/lib/report/ratios";
+import { RATIO_KEYS, RATIO_LABELS } from "@/lib/report/ratios";
+import { wording } from "@/lib/report/variant";
 import { KEY } from "@/lib/report/template";
 
 // Report -> the Apps Script "monthly_report" payload (Sheet tab, YTD tab and PDF all come from it, so they share this layout).
@@ -11,14 +12,17 @@ type Payload = Pick<MonthlyReportPayload, "sections" | "lines" | "netCents" | "n
 const slug = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "");
 
 export function reportToPayload(report: Report): Payload {
+  const w = wording(report);
   const sections: MonthlyReportPayload["sections"] = [];
   const lines: MonthlyReportPayload["lines"] = [];
   const push = (section: string, ls: readonly ReportLine[]) => ls.forEach((l) => lines.push({ section, label: l.label, cents: l.cents }));
 
   // Revenue: the two "Less:" lines are deductions.
   const rev = report.revenue.lines.map((l) => (l.key === "sales-returns" || l.key === "discounts" ? { ...l, cents: -l.cents } : l));
-  sections.push({ key: "REVENUE", label: "Revenue", subtotalLabel: "Gross Revenue", subtotalCents: report.revenue.grossRevenueCents });
-  push("REVENUE", rev);
+  if (w.hasIncome) {
+    sections.push({ key: "REVENUE", label: "Revenue", subtotalLabel: "Gross Revenue", subtotalCents: report.revenue.grossRevenueCents });
+    push("REVENUE", rev);
+  }
 
   // Expenses: top-level lines (no group), then each group with its subtotal, then the grand total and Net Income.
   const groupKey = (g: ReportGroup) => `EXP_${slug(g.name ?? "")}`;
@@ -50,16 +54,14 @@ export function reportToPayload(report: Report): Payload {
     }
     return null;
   };
-  if (report.ratios) {
-    const den = { section: "RATIOS", label: "Net sales" };
+  const ratioKeys = report.ratioKeys ?? RATIO_KEYS;
+  if (report.ratios && ratioKeys.length) {
+    const den = { section: "RATIOS", label: (report.income ?? "POS") === "POS" ? "Net sales" : "Revenue" };
     const refs = (keys: string[]) => keys.map(where).filter((x): x is { section: string; label: string } => !!x);
     sections.push({ key: "RATIOS", label: "Ratios", subtotalCents: 0, noSubtotal: true });
     lines.push({ section: "RATIOS", label: den.label, cents: report.netSalesCents });
-    const row = (label: string, pct: number | null, keys: string[]) => lines.push({ section: "RATIOS", label, cents: 0, percent: pct, ratio: { num: refs(keys), den } });
-    row(RATIO_LABELS.laborPct, report.ratios.laborPct, [KEY.WAGES]);
-    row(RATIO_LABELS.productPct, report.ratios.productPct, ["purchase"]);
-    row(RATIO_LABELS.primePct, report.ratios.primePct, [KEY.WAGES, "purchase"]);
-    row(RATIO_LABELS.rentPct, report.ratios.rentPct, [KEY.RENT]);
+    const uses = { laborPct: [KEY.WAGES], productPct: ["purchase"], primePct: [KEY.WAGES, "purchase"], rentPct: [KEY.RENT] };
+    for (const k of ratioKeys) lines.push({ section: "RATIOS", label: RATIO_LABELS[k], cents: 0, percent: report.ratios[k], ratio: { num: refs(uses[k]), den } });
   }
 
   return { sections, lines, netCents: report.netIncomeCents, netAfterSection: "TOTAL_EXPENSES", cashNotes: report.cashNotes, warnings: report.warnings };

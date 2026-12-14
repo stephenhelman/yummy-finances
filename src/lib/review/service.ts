@@ -5,6 +5,7 @@ import { directionOf, validateRule, type Kind, type RuleDef } from "@/lib/rules/
 import { extractZelleCounterparty, zelleRecipientRules, type RecipientLabel } from "@/lib/rules/zelle";
 import { resolveChoice, type CategoryOption, type Choice } from "@/lib/review/choices";
 import { KEY } from "@/lib/report/template";
+import type { IncomeSource } from "@/lib/report/variant";
 
 // Manual changes: classify one transaction (optionally "always for this merchant"), undo the last one, and the
 // rule / recipient edits behind the Rules screen. Everything goes through ClassifyStore so it is testable without a
@@ -24,6 +25,8 @@ export type RuleRecord = RuleRow & { id: string };
 export type AuditRecord = { id: string; action: string; payload: unknown; createdAt: Date };
 
 export interface ClassifyStore extends RulesStore {
+  /** Where the tenant's revenue comes from: only BANK lets a rule file a deposit as income. Unset = POS. */
+  incomeSource?: IncomeSource;
   getTxn(id: string): Promise<StoredTxn | null>;
   categories(): Promise<CategoryOption[]>;
   /** Writes the classification of ONE row, MANUAL or not (this is the person's override path). */
@@ -72,12 +75,13 @@ function zelleCategories(cats: readonly CategoryOption[], choice: Choice): { wag
 const isZelle = (key: string) => /^ZELLE (SCHEDULED )?PAYMENT (TO|FROM)\b/.test(key);
 
 /** Rule definitions for "Always do this for <merchant>". Throws a user-safe message when no rule makes sense. */
-export function alwaysRulesFor(t: StoredTxn, choice: Choice, cats: readonly CategoryOption[] = []): RuleDef[] {
+export function alwaysRulesFor(t: StoredTxn, choice: Choice, cats: readonly CategoryOption[] = [], incomeSource: IncomeSource = "POS"): RuleDef[] {
   const key = ruleKeyFor(t);
   if (!key) throw new Error("Checks have no payee, so a rule can't be made for them. This one stays per-transaction.");
   const dir = directionOf(t.amountCents);
 
-  if (isZelle(key)) {
+  // a BANK-income tenant's customers may well pay by Zelle: that rule is made like any merchant's
+  if (isZelle(key) && !(choice.kind === "OTHER_INCOME" && incomeSource === "BANK")) {
     const cp = extractZelleCounterparty(t.raw);
     if (!cp) throw new Error("Couldn't read who that Zelle payment was with, so no rule was made.");
     let label: RecipientLabel;
@@ -105,7 +109,7 @@ export function alwaysRulesFor(t: StoredTxn, choice: Choice, cats: readonly Cate
     source: "USER",
     note: "Created from the review screen",
   };
-  const errs = validateRule(def);
+  const errs = validateRule(def, incomeSource);
   if (errs.length) throw new Error(errs.join("; "));
   return [def];
 }
@@ -127,7 +131,7 @@ export async function classifyManually(store: ClassifyStore, input: { txnId: str
   let defs: RuleDef[] = [];
   if (input.always) {
     try {
-      defs = alwaysRulesFor(txn, choice, cats);
+      defs = alwaysRulesFor(txn, choice, cats, store.incomeSource);
     } catch (e) {
       return fail((e as Error).message);
     }
@@ -210,6 +214,7 @@ export async function setRuleActive(store: ClassifyStore, ruleId: string, active
   const rule = await store.getRule(ruleId);
   if (!rule) return fail("That rule wasn't found.");
   if (rule.active !== active) {
+    if (active && rule.kind === "OTHER_INCOME" && store.incomeSource !== "BANK") return fail("Only a business whose income comes from the bank can have income rules.");
     await store.saveRule({ ...stripId(rule), active });
     await store.audit(ACTIONS.ruleActive, "Rule", { ruleId, key: rule.key, name: rule.name, active });
   }
@@ -233,7 +238,7 @@ export async function changeRule(store: ClassifyStore, ruleId: string, value: st
 
   const nameById = new Map(cats.map((c) => [c.id, c.name]));
   const next: RuleRecord = { ...rule, kind: choice.kind, categoryId };
-  const errs = validateRule(rowToDef(next, nameById));
+  const errs = validateRule(rowToDef(next, nameById), store.incomeSource);
   if (errs.length) return fail(errs.join("; "));
 
   if (rule.source === "SEED") {
@@ -270,6 +275,7 @@ export async function labelRecipient(store: ClassifyStore, input: LabelInput): P
   const wagesCategory = cats.find((c) => c.key === KEY.WAGES && !c.archived)?.name;
   const familyCategory = cats.find((c) => c.key === KEY.PERSONAL_MISC && !c.archived)?.name;
 
+  if (input.label === "STAFF" && !wagesCategory) return fail("There is no wages category here, so people can't be labeled Staff. Label them as a vendor instead.");
   const wanted = zelleRecipientRules({ name, label: input.label, vendorCategory, wagesCategory, familyCategory });
   const allKeys = zelleRecipientRules({ name, label: "FAMILY" }).map((r) => r.id); // both directions
   for (const def of wanted) await store.saveRule({ ...defToRow(def, idByName), active: true });

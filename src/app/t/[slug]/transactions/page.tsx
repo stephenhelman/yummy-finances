@@ -8,6 +8,7 @@ import { currentMonth } from "@/lib/dates";
 import { monthLabel } from "@/lib/format";
 import { formatCents } from "@/lib/money";
 import { classificationIsReady } from "@/lib/review/gate";
+import { choosable } from "@/lib/review/prisma-store";
 import { loadAccounts, loadCategories, loadTxnViews } from "@/lib/review/queries";
 import { chipLabel, dayLabel, filterTxns, isUnconfirmed, kindLabel } from "@/lib/review/view";
 import { KINDS } from "@/lib/rules/types";
@@ -35,7 +36,8 @@ export default async function TransactionsPage({ params, searchParams }: { param
   const cur = currentMonth(new Date(), business.timezone);
   const requested = one(sp.month);
   const month = requested && MONTH.test(requested) ? requested : cur;
-  const [rows, categories, accounts] = await Promise.all([loadTxnViews(scope.db, business.id, { month }), loadCategories(scope.db, business.id), loadAccounts(scope.db, business.id)]);
+  const [rows, every, accounts] = await Promise.all([loadTxnViews(scope.db, business.id, { month }), loadCategories(scope.db, business.id), loadAccounts(scope.db, business.id)]);
+  const categories = choosable(every, business.incomeSource);
 
   const status = one(sp.show); // review | unconfirmed
   const filter = { needsReview: status === "review", unconfirmed: status === "unconfirmed", kind: one(sp.kind), categoryId: one(sp.category), accountId: one(sp.account), q: one(sp.q) };

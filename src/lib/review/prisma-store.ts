@@ -5,6 +5,7 @@ import type { StoredTxn } from "@/lib/rules/apply";
 import { ACTIONS, type AuditRecord, type ClassifyStore, type RuleRecord } from "@/lib/review/service";
 import type { CategoryOption } from "@/lib/review/choices";
 import { requireClassification } from "@/lib/rules/readiness";
+import type { IncomeSource } from "@/lib/report/variant";
 import { KINDS, type Kind } from "@/lib/rules/types";
 
 type Client = Pick<PrismaClient, "rule" | "category" | "bankTransaction" | "monthSnapshot" | "auditLog">;
@@ -31,9 +32,13 @@ export async function loadCategoryOptions(client: Pick<PrismaClient, "category">
   );
 }
 
+/** What can be picked: a tenant with no income has no income categories, even if old ones are still there. */
+export const choosable = (cats: CategoryOption[], incomeSource: IncomeSource): CategoryOption[] => (incomeSource === "NONE" ? cats.filter((c) => c.treatment !== "PNL_INCOME") : cats);
+
 /** The rules store plus the single-row reads and writes the review screens need. `actor` is who gets the audit entries. */
-export function prismaClassifyStore(client: Client, businessId: string, actor: string): ClassifyStore {
+export function prismaClassifyStore(client: Client, businessId: string, actor: string, incomeSource: IncomeSource = "POS"): ClassifyStore {
   return {
+    incomeSource,
     ...prismaRulesStore(client, businessId),
 
     async getTxn(id) {
@@ -53,7 +58,7 @@ export function prismaClassifyStore(client: Client, businessId: string, actor: s
     },
 
     async categories() {
-      return loadCategoryOptions(client, businessId);
+      return choosable(await loadCategoryOptions(client, businessId), incomeSource);
     },
 
     async setTxnState(id, s) {

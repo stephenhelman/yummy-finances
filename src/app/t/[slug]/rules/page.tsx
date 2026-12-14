@@ -7,6 +7,7 @@ import { currentMonth } from "@/lib/dates";
 import { CategoriesTab } from "./categories-tab";
 import { pickableGroups, type CategoryOption } from "@/lib/review/choices";
 import { classificationIsReady } from "@/lib/review/gate";
+import { choosable } from "@/lib/review/prisma-store";
 import { loadCategories, loadPeople, loadRuleViews, type PersonView, type RuleView } from "@/lib/review/queries";
 import type { TenantDb } from "@/lib/system/tenant-db";
 import { kindLabel } from "@/lib/review/view";
@@ -33,7 +34,7 @@ export default async function RulesPage({ params, searchParams }: { params: Prom
       </>
     );
   }
-  const categories = await loadCategories(scope.db, business.id);
+  const categories = choosable(await loadCategories(scope.db, business.id), business.incomeSource);
 
   return (
     <>
@@ -159,7 +160,7 @@ function PersonCard({ slug, person: p, categories, direction }: { slug: string; 
         <input type="hidden" name="name" value={p.name} />
         <input type="hidden" name="returnTo" value={returnTo} />
         <div className={`picks ${direction === "to" ? "picks-3" : ""}`}>
-          {direction === "to" ? <button type="submit" name="label" value="STAFF" className="btn btn-secondary pick">Staff</button> : null}
+          {direction === "to" && categories.some((c) => c.key === "wages" && !c.archived) ? <button type="submit" name="label" value="STAFF" className="btn btn-secondary pick">Staff</button> : null}
           <button type="submit" name="label" value="FAMILY" className="btn btn-secondary pick">Family</button>
           <button type="submit" name="label" value="OTHER" className="btn btn-secondary pick">Other</button>
         </div>

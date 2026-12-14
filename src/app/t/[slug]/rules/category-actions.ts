@@ -27,7 +27,7 @@ async function run(slug: string, formData: FormData, change: (ctx: { db: TenantD
   if (!res.ok) redirect(withMessage(back, "error", res.error));
   let note = "";
   if (reapply && (await classificationIsReady(scope.db, business.id))) {
-    const a = await applyRules(prismaClassifyStore(scope.db, business.id, actor), { all: true });
+    const a = await applyRules(prismaClassifyStore(scope.db, business.id, actor, business.incomeSource), { all: true });
     note = a.changed ? ` ${a.changed} transaction${a.changed === 1 ? "" : "s"} re-sorted.` : "";
   }
   revalidatePath(base, "layout");
@@ -37,6 +37,8 @@ async function run(slug: string, formData: FormData, change: (ctx: { db: TenantD
 export async function addCategoryAction(slug: string, formData: FormData): Promise<void> {
   const treatment = text(formData, "treatment");
   const kind = text(formData, "nonPlKind");
+  const { business } = await requireTenant(slug, "ADMIN");
+  if (treatment === "PNL_INCOME" && business.incomeSource === "NONE") redirect(withMessage(tenantPath(business.slug, "/rules?tab=categories"), "error", "This tenant has no income, so it has no income categories."));
   await run(slug, formData, (c) => addCategory(c.db, c.businessId, c.actor, {
     name: text(formData, "name"),
     treatment: (TREATMENTS.has(treatment) ? treatment : "PNL_EXPENSE") as CategoryTreatment,

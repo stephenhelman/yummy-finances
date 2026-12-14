@@ -9,6 +9,8 @@ export function computeRatios(a: { netSalesCents: number; laborCents: number; pr
   return { laborPct: a.laborCents / d, productPct: a.productCents / d, primePct: (a.laborCents + a.productCents) / d, rentPct: a.rentCents / d };
 }
 
+export const RATIO_KEYS = ["laborPct", "productPct", "primePct", "rentPct"] as const;
+
 export const RATIO_LABELS = {
   laborPct: "Labor % (Wages and Benefits ÷ net sales)",
   productPct: "Product cost % (Purchase ÷ net sales)",

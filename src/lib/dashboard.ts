@@ -5,6 +5,8 @@ import { PlaidItemUnusableError, unlockItemToken } from "@/lib/plaid-item";
 import { resolvePlaidEnv } from "@/lib/plaid-config";
 import type { ItemStatus } from "@/lib/plaid-health";
 import { loadMonthRevenue } from "@/lib/revenue-db";
+import { buildLiveReport, type ReportTenant } from "@/lib/report/load";
+import type { Report } from "@/lib/report/pnl";
 import type { RevenueResult } from "@/lib/revenue";
 import { classificationIsReady } from "@/lib/review/gate";
 import { loadTxnViews } from "@/lib/review/queries";
@@ -101,4 +103,10 @@ export async function loadReviewCard(scope: TenantScope, business: Business, mon
   const queue = reviewQueue(await loadTxnViews(scope.db, business.id, { reviewOnly: true }), queueSince(month));
   const year = month.slice(0, 4);
   return { kind: "ready", month, year, ...reviewSummary(queue, month, year) };
+}
+
+/** For a tenant without POS sales: this month and last as their reports. null until transactions are categorized. */
+export async function loadMonthSummaries(scope: TenantScope, business: ReportTenant, months: readonly string[]): Promise<Report[] | null> {
+  if (!(await classificationIsReady(scope.db, business.id))) return null;
+  return Promise.all(months.map((m) => buildLiveReport(scope.db, business, m)));
 }

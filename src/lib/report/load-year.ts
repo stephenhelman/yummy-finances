@@ -1,10 +1,11 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { currentMonth } from "@/lib/dates";
-import { loadReport } from "@/lib/report/load";
+import { loadReport, type ReportTenant } from "@/lib/report/load";
+import { variantOf } from "@/lib/report/variant";
 import { buildYearTable, trendSeries, type YearMonth, type YearTable } from "@/lib/report/year";
 import { loadMonthRevenue } from "@/lib/revenue-db";
 
-type Business = { id: string; timezone: string; salesTaxInRevenue: boolean };
+type Business = ReportTenant;
 
 const months = (year: string, upTo: number) => Array.from({ length: upTo }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`);
 
@@ -30,6 +31,8 @@ export async function loadYear(db: Parameters<typeof loadReport>[0] & Pick<Prism
 
   // Last year's net sales come from Clover only (payments minus refunds, before tax): expenses are deliberately not compared yet.
   const prev = String(Number(year) - 1);
+  const v = variantOf(business);
+  if (v.layout !== "PNL" || v.income !== "POS") return { table, chart: trendSeries(table, null), hasLastYear: false };
   const lastYear = await pooled(months(prev, 12), 4, async (m) => (await loadMonthRevenue(db, { businessId: business.id, timezone: business.timezone, month: m })).netSales.total);
   const hasLastYear = lastYear.some((c) => c !== 0);
   return { table, chart: trendSeries(table, hasLastYear ? lastYear : null), hasLastYear };

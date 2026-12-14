@@ -71,6 +71,7 @@ export function computeRevenue(args: {
   timezone: string;
   payments: readonly RevenuePayment[];
   refunds: readonly RevenueRefund[];
+  warnRateBps?: number | null;
 }): RevenueResult {
   const { month, timezone } = args;
   const { start, end } = monthBounds(month, timezone);
@@ -104,10 +105,11 @@ export function computeRevenue(args: {
   const effectiveTaxRate = netSales.total > 0 ? salesTaxCollected.total / netSales.total : null;
 
   const warnings: RevenueWarning[] = [];
-  if (effectiveTaxRate !== null && effectiveTaxRate > HIGH_TAX_RATE_THRESHOLD) {
+  const warnAt = args.warnRateBps === undefined ? HIGH_TAX_RATE_THRESHOLD : args.warnRateBps === null ? null : args.warnRateBps / 10_000;
+  if (warnAt !== null && effectiveTaxRate !== null && effectiveTaxRate > warnAt) {
     warnings.push({
       code: "HIGH_EFFECTIVE_TAX_RATE",
-      message: `Effective sales tax rate is ${(effectiveTaxRate * 100).toFixed(2)}%, above ${(HIGH_TAX_RATE_THRESHOLD * 100).toFixed(1)}%. Check tax settings or how tax is recorded in Clover.`,
+      message: `Effective sales tax rate is ${(effectiveTaxRate * 100).toFixed(2)}%, above ${(warnAt * 100).toFixed(1)}%. Check tax settings or how tax is recorded in Clover.`,
     });
   }
   if (unknownTender > 0) {

@@ -27,12 +27,12 @@ export function lockEligibility(month: string, now: Date, timezone: string): Eli
 }
 
 /** Bank transactions in the report that nobody has reviewed (Zelle, checks, other): they are NOT in Net Income. */
-export function unreviewedCount(report: Pick<Report, "below">): number {
-  return report.below.groups.flatMap((g) => g.lines).filter((l) => l.computed).reduce((a, l) => a + (l.count ?? 0), 0) + (report.below.uncategorized.count ?? 0);
+export function unreviewedCount(report: Pick<Report, "below" | "unreviewedIncome">): number {
+  return (report.unreviewedIncome?.count ?? 0) + report.below.groups.flatMap((g) => g.lines).filter((l) => l.computed).reduce((a, l) => a + (l.count ?? 0), 0) + (report.below.uncategorized.count ?? 0);
 }
 
 /** What stops the AUTOMATIC close (a person pressing Lock & send sees the same as warnings and decides). Empty = safe to lock. */
-export function autoBlockers(report: Pick<Report, "below">, bankProblems: readonly string[]): string[] {
+export function autoBlockers(report: Pick<Report, "below" | "unreviewedIncome">, bankProblems: readonly string[]): string[] {
   const out: string[] = [];
   const n = unreviewedCount(report);
   if (n) out.push(`${n} bank transaction${n === 1 ? " is" : "s are"} still waiting for review`);

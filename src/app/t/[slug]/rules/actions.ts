@@ -14,7 +14,7 @@ async function run(slug: string, formData: FormData, fn: (store: ReturnType<type
   const base = tenantPath(business.slug);
   const back = safeReturnTo(formData.get("returnTo"), base, `${base}/rules`);
   if (!(await classificationIsReady(scope.db, business.id))) redirect(withMessage(back, "error", "Transactions haven't been categorized yet."));
-  const res = await fn(prismaClassifyStore(scope.db, business.id, actor));
+  const res = await fn(prismaClassifyStore(scope.db, business.id, actor, business.incomeSource));
   revalidatePath(base, "layout");
   if (!res.ok) redirect(withMessage(back, "error", res.error));
   const n = res.reapplied.changed;

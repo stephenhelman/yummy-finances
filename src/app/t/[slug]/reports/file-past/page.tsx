@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { Notice, PendingNotice } from "@/components/review/txn-card";
 import { tenantPath } from "@/lib/paths";
 import { requireTenant } from "@/lib/system/request-tenant";
@@ -23,6 +24,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 export default async function FilePastPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Params }) {
   const { business, scope } = await requireTenant((await params).slug, "ADMIN");
   const sp = await searchParams;
+  if (business.type === "PERSONAL") notFound();
   if (!(await classificationIsReady(scope.db, business.id))) return <PendingNotice />;
 
   const cur = currentMonth(new Date(), business.timezone);

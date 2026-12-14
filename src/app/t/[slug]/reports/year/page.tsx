@@ -11,6 +11,7 @@ import { monthLabel } from "@/lib/format";
 import { formatCents } from "@/lib/money";
 import { classificationIsReady } from "@/lib/review/gate";
 import { loadYear } from "@/lib/report/load-year";
+import { wording } from "@/lib/report/variant";
 
 export const metadata: Metadata = { title: "Year to date" };
 export const maxDuration = 120;
@@ -35,7 +36,9 @@ export default async function YearPage({ params, searchParams }: { params: Promi
     );
   }
   const { table, chart, hasLastYear } = await loadYear(scope.db, business, year);
-  const pos = await hasPos(scope.db, business);
+  const personal = business.type === "PERSONAL";
+  const pos = business.incomeSource === "POS" && (await hasPos(scope.db, business));
+  const w = wording(table);
   const c = table.cash;
   const last = table.columns.at(-1);
 
@@ -55,7 +58,9 @@ export default async function YearPage({ params, searchParams }: { params: Promi
         <button type="submit" className="btn btn-secondary btn-sm">Show</button>
       </form>
 
-      {table.draftMonths.length ? (
+      <p className="small muted">{w.title}</p>
+
+      {table.draftMonths.length && !personal ? (
         <p className="alert alert-warn" role="status">
           <strong>{table.draftMonths.length === 1 ? "1 month is a draft" : `${table.draftMonths.length} months are drafts`}</strong>
           Marked &ldquo;draft&rdquo; in the table. Locked months show exactly what was reported.
@@ -64,25 +69,25 @@ export default async function YearPage({ params, searchParams }: { params: Promi
 
       <section className="card" aria-labelledby="trend-h">
         <h2 id="trend-h">Trend</h2>
-        <TrendChart labels={chart.labels} series={chart.series} title={`${year} net sales, total expenses and net income by month`} />
+        <TrendChart labels={chart.labels} series={chart.series} title={`${year} ${chart.series.map((s) => s.label.toLowerCase()).join(", ")} by month`} />
         <p className="small muted">
-          {pos ? (hasLastYear ? `The dotted line is ${Number(year) - 1} net sales, from Clover.` : `No ${Number(year) - 1} Clover sales are stored, so there is no year-over-year line.`) : null} Expenses are not compared with last year yet: {Number(year) - 1} hasn&rsquo;t been reviewed.
+          {pos ? (hasLastYear ? `The dotted line is ${Number(year) - 1} net sales, from Clover. ` : `No ${Number(year) - 1} Clover sales are stored, so there is no year-over-year line. `) : null}{w.expenses} {w.expenses === "Spending" ? "is" : "are"} not compared with last year yet.
         </p>
       </section>
 
       <YearTableView table={table} />
-      <p className="small muted">Whole dollars. Money out is positive on expense lines; returns and discounts are negative. Ratios use net sales (after discounts and returns, before tax).{last ? ` Through ${monthLabel(last.month, true)}.` : ""}</p>
+      <p className="small muted">Whole dollars. Money out is positive on {w.expenses === "Spending" ? "spending" : "expense"} lines{pos ? "; returns and discounts are negative. Ratios use net sales (after discounts and returns, before tax)" : ""}.{last ? ` Through ${monthLabel(last.month, true)}.` : ""}</p>
 
-      <section className="card" aria-labelledby="cash-h">
+      {personal ? null : <section className="card" aria-labelledby="cash-h">
         <h2 id="cash-h">Cash notes, year to date</h2>
         <ul className="notes">
-          <li>Sales tax: collected {formatCents(c.taxCollectedCents)}, remitted {formatCents(c.taxRemittedCents)} ({c.taxCollectedCents >= c.taxRemittedCents ? "still owed" : "paid ahead"} {formatCents(Math.abs(c.taxCollectedCents - c.taxRemittedCents))}).</li>
+          {pos ? <li>Sales tax: collected {formatCents(c.taxCollectedCents)}, remitted {formatCents(c.taxRemittedCents)} ({c.taxCollectedCents >= c.taxRemittedCents ? "still owed" : "paid ahead"} {formatCents(Math.abs(c.taxCollectedCents - c.taxRemittedCents))}).</li> : null}
           <li>Owner draws {formatCents(c.ownerDrawsCents)}, owner contributions {formatCents(c.ownerContributionsCents)} (net {formatCents(c.ownerDrawsCents - c.ownerContributionsCents)} taken out).</li>
-          <li>Tips: {formatCents(c.tipsCents)} collected and passed through to staff (not revenue, not an expense).</li>
+          {pos ? <li>Tips: {formatCents(c.tipsCents)} collected and passed through to staff (not revenue, not an expense).</li> : null}
           {c.loanPaymentsCents ? <li>Loan payments: {formatCents(c.loanPaymentsCents)}. Interest portion is deductible; the accountant needs the loan statement.</li> : null}
           {pos ? <li>Cash: {formatCents(c.cashDepositedCents)} deposited vs {formatCents(c.cashCollectedCents)} cash collected in Clover.</li> : null}
         </ul>
-      </section>
+      </section>}
 
       {table.warnings.length ? (
         <details className="more">

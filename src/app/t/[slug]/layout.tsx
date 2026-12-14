@@ -1,5 +1,8 @@
 import Link from "next/link";
 import { AdminNav } from "@/components/admin-nav";
+import { TenantSwitcher } from "@/components/tenant-switcher";
+import { mayCreateTenants } from "@/lib/system/create-tenant";
+import { userDb } from "@/lib/system/user-db";
 import { tenantPath } from "@/lib/paths";
 import { requireTenant } from "@/lib/system/request-tenant";
 import { currentMonth } from "@/lib/dates";
@@ -9,7 +12,11 @@ import { reviewBadgeCount } from "@/lib/review/queries";
 import { queueSince } from "@/lib/review/view";
 
 export default async function TenantLayout({ children, params }: { children: React.ReactNode; params: Promise<{ slug: string }> }) {
-  const { business, scope } = await requireTenant((await params).slug, "VIEWER");
+  const { business, scope, member } = await requireTenant((await params).slug, "VIEWER");
+  // the switcher: this person's memberships, and nothing else (nobody in particular, under the local bypass, has none)
+  const [tenants, canCreate] = member.userId
+    ? await Promise.all([userDb(member.userId).memberships().then((ms) => ms.map((m) => m.business)), mayCreateTenants(member.userId)])
+    : [[{ slug: business.slug, name: business.name }], false];
   // The badge is a convenience: a failure here must never take the page down.
   const reviewCount = await (async () => {
     try {
@@ -24,10 +31,7 @@ export default async function TenantLayout({ children, params }: { children: Rea
       <header className="app-header">
         <div className="container">
           <div className="app-header-top">
-            <div className="app-title">
-              <small>Yummy Finances</small>
-              {business.name}
-            </div>
+            <TenantSwitcher current={business} tenants={tenants} canCreate={canCreate} />
             <div className="row">
               <Link href="/banks" className="btn btn-ghost btn-sm">My banks</Link>
               <form method="post" action="/api/auth/logout">
@@ -35,7 +39,7 @@ export default async function TenantLayout({ children, params }: { children: Rea
               </form>
             </div>
           </div>
-          <AdminNav base={tenantPath(business.slug)} reviewCount={reviewCount} />
+          <AdminNav base={tenantPath(business.slug)} reviewCount={reviewCount} canManage={member.role !== "VIEWER"} />
         </div>
       </header>
       <main className="container page">{children}</main>

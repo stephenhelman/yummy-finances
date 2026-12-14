@@ -14,7 +14,7 @@ const ITEMS = [
 ] as const;
 
 /** `reviewCount` is null when categorization hasn't run yet (no badge). */
-export function AdminNav({ base, reviewCount }: { base: string; reviewCount: number | null }) {
+export function AdminNav({ base, reviewCount, canManage = false }: { base: string; reviewCount: number | null; canManage?: boolean }) {
   const pathname = usePathname();
   const nav = useRef<HTMLElement>(null);
   // On a phone the nav scrolls sideways: keep the current page's tab in view.
@@ -23,7 +23,7 @@ export function AdminNav({ base, reviewCount }: { base: string; reviewCount: num
   }, [pathname]);
   return (
     <nav className="nav" aria-label="Main" ref={nav}>
-      {ITEMS.map((i) => {
+      {[...ITEMS, ...(canManage ? [{ sub: "/settings", label: "Settings", exact: false } as const] : [])].map((i) => {
         const href = `${base}${i.sub}`;
         const current = i.exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
         return (

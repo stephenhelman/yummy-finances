@@ -19,7 +19,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ slug
   return new Response(toCsv(table), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="yummy-pnl-${year}.csv"`,
+      "Content-Disposition": `attachment; filename="${business.slug === "shop" ? "yummy-pnl" : `${business.slug}-${business.type === "PERSONAL" ? "income-spending" : "pnl"}`}-${year}.csv"`,
       "Cache-Control": "private, no-store",
     },
   });

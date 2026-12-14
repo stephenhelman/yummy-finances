@@ -15,11 +15,12 @@ const STYLE: Record<string, { color: string; dash?: string }> = {
 
 /** Round the axis out to 1 / 2 / 5 × 10^n steps. */
 function niceScale(min: number, max: number): { lo: number; hi: number; ticks: number[] } {
-  const span = Math.max(max - min, 1);
+  const span = Math.max(max - min, 400); // never finer than $1 steps
   const raw = span / 4;
   const mag = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw)!;
-  const lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
+  const lo = Math.floor(min / step) * step;
+  const hi = Math.max(Math.ceil(max / step) * step, lo + step); // a year of zeros still needs a height to draw in
   const ticks: number[] = [];
   for (let v = lo; v <= hi + step / 2; v += step) ticks.push(v);
   return { lo, hi, ticks };

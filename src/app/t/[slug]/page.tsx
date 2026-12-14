@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { BankCard, CloverCard, CloverCardSkeleton, ReportsCard, RevenueCard, ReviewCard, TaxNote } from "@/components/dashboard-cards";
+import { BankCard, CloverCard, CloverCardSkeleton, ReportsCard, RevenueCard, ReviewCard, SummaryCard, TaxNote } from "@/components/dashboard-cards";
 import { tenantPath } from "@/lib/paths";
 import { requireTenant } from "@/lib/system/request-tenant";
 import { hasPos } from "@/lib/clover/credentials";
-import { loadDashboard, loadReviewCard } from "@/lib/dashboard";
+import { variantOf } from "@/lib/report/variant";
+import { loadDashboard, loadMonthSummaries, loadReviewCard } from "@/lib/dashboard";
 import { dayOfMonth, monthLabel } from "@/lib/format";
 import { getLastCloverSyncAt } from "@/lib/sync-now";
 import { SyncNowButton } from "./connections/sync-now-button";
@@ -15,8 +16,11 @@ export default async function Dashboard({ params }: { params: Promise<{ slug: st
   const { business, scope } = await requireTenant((await params).slug, "VIEWER");
   const base = tenantPath(business.slug);
   const now = new Date();
-  const [d, cloverSyncedAt, pos] = await Promise.all([loadDashboard(scope, business, now), getLastCloverSyncAt(scope.db, business.id), hasPos(scope.db, business)]);
+  const [d, cloverSyncedAt, connected] = await Promise.all([loadDashboard(scope, business, now), getLastCloverSyncAt(scope.db, business.id), hasPos(scope.db, business)]);
+  const pos = business.incomeSource === "POS" && connected;
   const review = await loadReviewCard(scope, business, d.currentMonth);
+  // no POS sales to show: the month's totals as the report has them
+  const summaries = business.incomeSource === "POS" ? null : await loadMonthSummaries(scope, business, [d.currentMonth, d.previousMonth]);
 
   const today = dayOfMonth(now, business.timezone);
   const curName = monthLabel(d.currentMonth);
@@ -35,11 +39,18 @@ export default async function Dashboard({ params }: { params: Promise<{ slug: st
       </div>
 
       <ReviewCard base={base} data={review} />
-      <ReportsCard base={base} month={d.currentMonth} />
+      <ReportsCard base={base} month={d.currentMonth} variant={variantOf(business)} />
+
+      {summaries ? (
+        <div className="grid-2">
+          <SummaryCard title={`${curName} so far`} report={summaries[0]} />
+          <SummaryCard title={monthLabel(d.previousMonth, true)} report={summaries[1]} />
+        </div>
+      ) : null}
 
       {pos ? (
         <>
-          <TaxNote months={[d.current, d.previous]} />
+          <TaxNote months={[d.current, d.previous]} expectedRateBps={business.salesTaxExpectedRateBps} />
 
           <div className="grid-2">
             <RevenueCard title={`${curName} so far`} subtitle={`${curName} 1 to ${today}`} revenue={d.current} />

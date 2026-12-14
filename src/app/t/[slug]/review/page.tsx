@@ -7,7 +7,7 @@ import { requireTenant } from "@/lib/system/request-tenant";
 import { currentMonth } from "@/lib/dates";
 import { monthLabel } from "@/lib/format";
 import { classificationIsReady } from "@/lib/review/gate";
-import { prismaClassifyStore } from "@/lib/review/prisma-store";
+import { choosable, prismaClassifyStore } from "@/lib/review/prisma-store";
 import { loadCategories, loadTxnViews } from "@/lib/review/queries";
 import { describeUndo } from "@/lib/review/service";
 import { monthCounts, pickNext, queueSince, reviewMonth, reviewQueue } from "@/lib/review/view";
@@ -33,7 +33,8 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
     );
   }
 
-  const [all, categories] = await Promise.all([loadTxnViews(scope.db, business.id, { reviewOnly: true }), loadCategories(scope.db, business.id)]);
+  const [all, every] = await Promise.all([loadTxnViews(scope.db, business.id, { reviewOnly: true }), loadCategories(scope.db, business.id)]);
+  const categories = choosable(every, business.incomeSource);
   const cur = currentMonth(new Date(), business.timezone);
   const queue = reviewQueue(all, queueSince(cur));
   const counts = monthCounts(queue);

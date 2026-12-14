@@ -9,6 +9,7 @@ import { formatCents } from "@/lib/money";
 import { classificationIsReady } from "@/lib/review/gate";
 import { lockEligibility, unreviewedCount } from "@/lib/report/close";
 import { loadReport } from "@/lib/report/load";
+import { wording } from "@/lib/report/variant";
 import { lockAndSendAction } from "../../close-actions";
 
 export const metadata: Metadata = { title: "Lock and send" };
@@ -17,13 +18,14 @@ export default async function LockPage({ params }: { params: Promise<{ slug: str
   const { slug, month } = await params;
   const { business, scope } = await requireTenant(slug, "ADMIN");
   const reports = tenantPath(business.slug, "/reports");
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) notFound();
+  if (business.type === "PERSONAL" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) notFound();
   if (!(await classificationIsReady(scope.db, business.id))) return <PendingNotice />;
 
   const { report, status, emailSentAt } = await loadReport(scope.db, business, month);
   const elig = lockEligibility(month, new Date(), business.timezone);
   const recipients = business.reportRecipients.join(", ") || "nobody yet (no report recipients are set)";
   const unreviewed = unreviewedCount(report);
+  const w = wording(report);
 
   return (
     <>
@@ -47,9 +49,9 @@ export default async function LockPage({ params }: { params: Promise<{ slug: str
               <li>If sending fails, the month stays locked and you can Re-send.</li>
             </ul>
             <dl className="kv">
-              <div><dt>Gross Revenue</dt><dd>{formatCents(report.revenue.grossRevenueCents)}</dd></div>
-              <div><dt>Total Expenses</dt><dd>{formatCents(report.expenses.totalCents)}</dd></div>
-              <div className="kv-main"><dt>Net Income</dt><dd>{formatCents(report.netIncomeCents)}</dd></div>
+              {w.hasIncome ? <div><dt>{w.gross}</dt><dd>{formatCents(report.revenue.grossRevenueCents)}</dd></div> : null}
+              <div className={w.hasIncome ? undefined : "kv-main"}><dt>{w.totalExpenses}</dt><dd>{formatCents(report.expenses.totalCents)}</dd></div>
+              {w.hasIncome ? <div className="kv-main"><dt>{w.net}</dt><dd>{formatCents(report.netIncomeCents)}</dd></div> : null}
             </dl>
           </section>
 

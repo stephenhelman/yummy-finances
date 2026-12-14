@@ -47,6 +47,13 @@ const SURFACE: Record<string, Need> = {
   "api/banks/link-token/update/route.ts#POST": "signed-in",
   "api/banks/reconnect/route.ts#POST": "signed-in",
   "plaid/oauth/page.tsx": "signed-in", // the bank returns here; the API routes it calls check the tenant
+  "tenants/layout.tsx": "signed-in",
+  "tenants/new/page.tsx": "signed-in", // who may create is checked inside (create-tenant.ts), as is what may be copied
+  "tenants/new/actions.ts#createTenantAction": "signed-in",
+  "t/[slug]/settings/page.tsx": "ADMIN",
+  "t/[slug]/settings/actions.ts#saveSettingsAction": "ADMIN",
+  "t/[slug]/settings/actions.ts#memberAction": "ADMIN",
+  "t/[slug]/settings/actions.ts#cloverAction": "ADMIN",
   "t/[slug]/layout.tsx": "VIEWER",
   "t/[slug]/page.tsx": "VIEWER",
   "t/[slug]/connections/page.tsx": "VIEWER",

@@ -13,7 +13,7 @@ import { classifyManually, undoLast } from "@/lib/review/service";
 
 async function context(slug: string) {
   const { business, scope, member: { actor } } = await requireTenant(slug, "ADMIN");
-  return { base: tenantPath(business.slug), store: prismaClassifyStore(scope.db, business.id, actor), ready: await classificationIsReady(scope.db, business.id) };
+  return { base: tenantPath(business.slug), store: prismaClassifyStore(scope.db, business.id, actor, business.incomeSource), ready: await classificationIsReady(scope.db, business.id) };
 }
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;

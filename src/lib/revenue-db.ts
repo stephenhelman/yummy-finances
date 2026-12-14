@@ -7,6 +7,8 @@ export async function loadMonthRevenue(db: Pick<PrismaClient, "cloverPayment" | 
   businessId: string;
   timezone: string;
   month: string;
+  /** The tenant's sales tax warning, in basis points. null = no warning; unset = the default. */
+  warnRateBps?: number | null;
 }): Promise<RevenueResult> {
   const { businessId, timezone, month } = args;
   const { start, end } = monthBounds(month, timezone);
@@ -21,5 +23,5 @@ export async function loadMonthRevenue(db: Pick<PrismaClient, "cloverPayment" | 
       select: { amountCents: true, taxCents: true, isCash: true, tenderLabel: true, status: true, voided: true, saleTime: true },
     }),
   ]);
-  return computeRevenue({ month, timezone, payments, refunds });
+  return computeRevenue({ month, timezone, payments, refunds, warnRateBps: args.warnRateBps });
 }
