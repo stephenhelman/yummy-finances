@@ -62,7 +62,7 @@ async function main() {
   if (links.length) console.log("\nconsecutive statements (ending or new balance = next beginning or previous balance)");
   const nameOf = (s: ParsedStatement) => parsed.find((p) => p.statement === s)!.name;
   for (const link of links) {
-    console.log(`  ${link.ok ? "PASS" : "FAIL"}  ${nameOf(link.from)} -> ${nameOf(link.to)}${link.detail ? `: ${link.detail}` : ""}`);
+    console.log(`  ${link.ok ? "PASS" : "FAIL"}  ${nameOf(link.from)} -> ${nameOf(link.to)}${link.detail ? `: ${link.detail}` : ""}${link.renumbered ? " (the number changed)" : ""}`);
     if (!link.ok) failed = true;
   }
   process.exit(failed ? 1 : 0);

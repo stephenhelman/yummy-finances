@@ -269,7 +269,9 @@ export async function planDelete(db: Reader, businessId: string, documentId: str
   const doc = await db.statementDocument.findFirst({ where: { id: documentId, businessId }, select: { id: true } });
   if (!doc) return { ok: false, reason: "That statement was not found." };
   const rows = await db.bankTransaction.findMany({ where: { businessId, statementLine: { documentId } }, select: { date: true, adjustmentMonth: true, categorySource: true } });
-  const months = [...new Set(rows.flatMap((r) => [day(r.date).slice(0, 7), ...(r.adjustmentMonth ? [r.adjustmentMonth] : [])]))];
+  // rows that one of these replaced count again once it is gone, so their months change too
+  const revived = await db.bankTransaction.findMany({ where: { businessId, supersededBy: { statementLine: { documentId } } }, select: { date: true } });
+  const months = [...new Set([...rows.flatMap((r) => [day(r.date).slice(0, 7), ...(r.adjustmentMonth ? [r.adjustmentMonth] : [])]), ...revived.map((r) => day(r.date).slice(0, 7))])];
   const locked = months.length ? await db.monthSnapshot.findMany({ where: { businessId, status: "LOCKED", month: { in: months } }, select: { month: true }, orderBy: { month: "asc" } }) : [];
   if (locked.length) return { ok: false, reason: `Its transactions are in ${locked.map((l) => l.month).join(", ")}, which ${locked.length === 1 ? "is" : "are"} locked. A locked report does not change.` };
   return { ok: true, rows: rows.length, manual: rows.filter((r) => r.categorySource === "MANUAL").length };
@@ -298,6 +300,8 @@ export async function deleteStatement(scope: TenantScope, args: { documentId: st
           const free = partners.filter((p) => !isFrozen({ date: day(p.date), isLate: p.isLate, adjustmentMonth: p.adjustmentMonth }, locked)).map((p) => p.id);
           await tx.bankTransaction.updateMany({ where: { businessId, id: { in: free } }, data: { kind: null, categoryId: null, categorySource: "NONE", ruleId: null, pairId: null, reviewStatus: "NEEDS_REVIEW", confirmed: false } });
         }
+        const revived = await tx.bankTransaction.findMany({ where: { businessId, supersededById: { in: ids } }, select: { id: true, date: true } });
+        await tx.bankTransaction.updateMany({ where: { businessId, id: { in: revived.map((r) => r.id) } }, data: { supersededAt: null, supersededById: null } });
         for (const part of chunks(ids, 500)) {
           await tx.settlement.deleteMany({ where: { businessId, bankTransactionId: { in: part } } });
           await tx.bankTransaction.deleteMany({ where: { businessId, id: { in: part } } });
@@ -305,7 +309,7 @@ export async function deleteStatement(scope: TenantScope, args: { documentId: st
         await tx.statementLine.deleteMany({ where: { businessId, documentId } });
         await tx.statementDocument.delete({ where: { id: documentId } });
         await tx.auditLog.create({ data: { businessId, actor: args.actor, action: "statement.delete", entity: "StatementDocument", entityId: documentId, payload: { accountId: doc.accountId, rows: ids.length, manualCategorizationsLost: plan.manual } } });
-        return { ok: true as const, rows: ids.length, blobKey: doc.blobKey, dates: [...new Set(rows.map((r) => day(r.date)))] };
+        return { ok: true as const, rows: ids.length, blobKey: doc.blobKey, dates: [...new Set([...rows, ...revived].map((r) => day(r.date)))] };
       },
       { timeout: 60_000, maxWait: 10_000 },
     ),

@@ -119,18 +119,29 @@ function tieOutChecking(s: BoaStatement): TieOut {
   return { ok: checks.every((c) => c.ok), checks, extra, rowCounts };
 }
 
-export type Link = { from: ParsedStatement; to: ParsedStatement; ok: boolean; detail?: string };
+export type Link = { from: ParsedStatement; to: ParsedStatement; ok: boolean; detail?: string; /** the card or account number changed between the two */ renumbered?: boolean };
 
 /** Statements of one account that follow each other: the second starts where the first ended. */
 export function chain(statements: readonly ParsedStatement[]): Link[] {
   const account = (s: ParsedStatement) => `${s.format} ${s.last4}`;
   const sorted = [...statements].sort((a, b) => account(a).localeCompare(account(b)) || a.periodStart.localeCompare(b.periodStart));
   const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-  return sorted.flatMap((to, i) => {
+  const links: Link[] = sorted.flatMap((to, i) => {
     const from = sorted[i - 1];
     if (!from || account(from) !== account(to)) return [];
     if (nextDay(from.periodEnd) !== to.periodStart) return [{ from, to, ok: false, detail: "the periods are not consecutive" }];
     const gap = to.openingCents - from.closingCents;
     return [{ from, to, ok: gap === 0, ...(gap ? { detail: `off by ${money(gap)}` } : {}) }];
   });
+  // A replaced card: the first statement under a new number carries on from the last one under the old. Linked only when
+  // exactly one statement of the same kind ends the day before with that balance.
+  const followed = new Set(links.map((l) => l.from));
+  const following = new Set(links.map((l) => l.to));
+  for (const to of sorted.filter((s) => !following.has(s))) {
+    const before = sorted.filter((from) => !followed.has(from) && to.format === "chase-card" && from.format === to.format && from.last4 !== to.last4 && nextDay(from.periodEnd) === to.periodStart && from.closingCents === to.openingCents);
+    if (before.length !== 1) continue;
+    followed.add(before[0]);
+    links.push({ from: before[0], to, ok: true, renumbered: true });
+  }
+  return links;
 }

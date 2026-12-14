@@ -199,6 +199,12 @@ async function main() {
     assert.deepEqual([arrived.businessId, arrived.categoryId, arrived.source], [shop.id, shop.categoryId, "STATEMENT"]);
     assert.equal((await client.statementDocument.findUniqueOrThrow({ where: { id: statement.id } })).businessId, shop.id, "the statement goes with its account");
     assert.equal(await client.statementLine.count({ where: { documentId: statement.id, businessId: shop.id } }), 2, "and so do its lines");
+    // to nobody and back: the statement and its lines have no tenant while the account has none
+    const whose = async () => [(await client.statementDocument.findUniqueOrThrow({ where: { id: statement.id } })).businessId, await client.statementLine.count({ where: { documentId: statement.id, businessId: null } })];
+    assert.equal((await moveAccount({ userId: ann.id, actor: "ann@example.test", accountId: savings.id, toBusinessId: null, expectManual: 0 }, client)).ok, true);
+    assert.deepEqual(await whose(), [null, 2]);
+    assert.equal((await moveAccount({ userId: ann.id, actor: "ann@example.test", accountId: savings.id, toBusinessId: shop.id, expectManual: 0 }, client)).ok, true);
+    assert.deepEqual(await whose(), [shop.id, 0]);
     assert.ok(await client.appLock.findUnique({ where: { key: `bank-account:${savings.id}` } }));
     // the screens name the bank from the account itself
     const { loadTxnViews, loadAccounts } = await import("../src/lib/review/queries");

@@ -107,8 +107,8 @@ async function tenantMatching(client: PrismaClient, a: SeededTenant, b: SeededTe
     // statement -> account, line -> statement, statement row -> line
     const { format, parserVersion, last4, periodStart, periodEnd, openingCents, closingCents, byteSize, pageCount } = mine.statement;
     const copy = { ...biz, format, parserVersion, last4, periodStart, periodEnd, openingCents, closingCents, byteSize, pageCount, tieOut: {} };
-    await foreignKey(db.statementDocument.create({ data: { ...copy, sha256: next(), accountId: theirs.account.id } }), "create statement, A's account");
-    await foreignKey(db.statementLine.create({ data: { ...biz, documentId: theirs.statement.id, lineNo: 2, page: 1, section: "withdrawals", date: at, description: "X", amountCents: 1 } }), "create line, A's statement");
+    await rejected(client, "P2039", db.statementDocument.create({ data: { ...copy, sha256: next(), accountId: theirs.account.id } }), "create statement, A's account");
+    await rejected(client, "P2039", db.statementLine.create({ data: { ...biz, documentId: theirs.statement.id, lineNo: 2, page: 1, section: "withdrawals", date: at, description: "X", amountCents: 1 } }), "create line, A's statement");
     await foreignKey(db.bankTransaction.create({ data: txn({ source: "STATEMENT", plaidTransactionId: null, statementLineId: theirs.statementLine.id }) }), "create statement row, A's line");
     // (an account's tenant may differ from its bank login's since step 15: that is the point, so no check there)
     // refund -> payment, settlement -> transaction

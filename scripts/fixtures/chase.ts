@@ -5,7 +5,7 @@ import { toPdf } from "./boa";
 type Text = { x: number; y: number; text: string };
 type Page = Text[];
 
-export type CardFixtureRow = { date: string; text: string; cents: number; marked?: boolean; more?: string[]; foreign?: string };
+export type CardFixtureRow = { date: string; text: string; cents: number; marked?: boolean; more?: string[]; foreign?: string; /** the currency line indented */ indented?: boolean; /** ticket details: the travel date, then a line per flight */ flights?: string[] };
 export type ChaseFixture = {
   period: [string, string]; // "12/05/25"
   last4: string;
@@ -71,9 +71,10 @@ export function chasePages(f: ChaseFixture): Page[] {
     page.push(at(26.6, y, r.date), at(r.marked ? 107.2 : 111.6, y, `${r.marked ? "& " : ""}${r.text}`), ending(485.6, y, plain(r.cents)));
     for (const more of r.more ?? []) page.push(at(111.6, (y -= 10), more));
     if (r.foreign) {
-      page.push(at(26.6, (y -= 10), r.date), at(111.6, y, r.foreign));
-      page.push(at(111.6, (y -= 10), "10.00 X 1.100000000 (EXCHG RATE)"));
+      page.push(at(r.indented ? 115 : 26.6, (y -= 10), r.date), at(r.indented ? 143 : 111.6, y, r.foreign));
+      page.push(at(r.indented ? 126 : 111.6, (y -= 10), "10.00 X 1.100000000 (EXCHG RATE)"));
     }
+    (r.flights ?? []).forEach((leg, i) => page.push(at(i ? 117 : 87, (y -= i ? 13.9 : 9.2), leg)));
     y -= 12.9;
   };
 
@@ -127,5 +128,24 @@ export const JANUARY_CARD: ChaseFixture = {
   last4: "7777",
   previousCents: cardTotals(DECEMBER).closingCents,
   cardholders: [{ name: "PAT EXAMPLE", card: "7777", rows: [{ date: "01/09", text: "Payment Thank You-Mobile", cents: -200_000 }, { date: "01/20", text: "EXAMPLE PRINT SHOP", cents: 99 }, { date: "02/04", text: "PURCHASE INTEREST CHARGE", cents: 5_000 }] }],
+  after: [],
+};
+
+// a personal card: a foreign purchase with an indented currency line, and an airline ticket with its flights listed
+export const PERSONAL: ChaseFixture = {
+  period: ["12/24/25", "01/23/26"],
+  last4: "4242",
+  previousCents: 10_000,
+  cardholders: [
+    {
+      name: "PAT EXAMPLE",
+      card: "4242",
+      rows: [
+        { date: "12/28", text: "EXAMPLE HOTEL", cents: 1_100, foreign: "EURO", indented: true },
+        { date: "01/02", text: "EXAMPLE AIR 0000000000000 555-0100 TX", cents: 45_000, flights: ["260115 1 Y ABC DEF", "2 Y DEF GHI", "3 K GHI ABC"] },
+        { date: "01/03", text: "EXAMPLE CAFE", cents: 500 },
+      ],
+    },
+  ],
   after: [],
 };

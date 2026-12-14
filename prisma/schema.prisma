@@ -450,8 +450,10 @@ model BankTransaction {
   removedAt            DateTime? // Plaid reported it removed
   supersededAt         DateTime? // a pending row replaced by its posted row, or one of a statement row and its Plaid row
   // Plaid and statement rows for the same transaction (src/lib/statements/supersede.ts): the superseded one names the one
-  // that counts instead, so neither is matched a second time. Not a foreign key.
+  // that counts instead, so neither is matched a second time.
   supersededById       String?
+  supersededBy         BankTransaction?  @relation("supersededBy", fields: [supersededById], references: [id], onDelete: SetNull)
+  supersedes           BankTransaction[] @relation("supersededBy")
   // Late adjustments: the amount this row contributed to the LOCKED snapshot of its month
   // (0 if it arrived after the lock). Contribution to adjustmentMonth's "Prior-month
   // adjustments" line = (removed ? 0 : amountCents) - adjustmentBaseCents.
@@ -468,6 +470,7 @@ model BankTransaction {
   @@index([businessId, kind, categoryId])
   @@index([businessId, pairId])
   @@index([businessId, reviewStatus])
+  @@index([supersededById])
 }
 
 // An uploaded bank or card statement. It is in the books its account is in (businessId follows the account, like a

@@ -123,7 +123,14 @@ export function parseBoaChecking(doc: Extracted): BoaStatement {
       if (header[1].replace(/ /g, "").slice(-4) !== last4) out.headersMatch = false;
       continue;
     }
-    if (/^continued on the next page$/.test(text) || /Page \d+ of \d+$/.test(text) || /^Your (checking|savings) account$/.test(text)) continue;
+    // below "continued" some statements print an advertisement: the section starts again under its title on the next page
+    // (a tracking code in the margin can share its line)
+    if (/continued on the next page$/.test(text)) {
+      section = null;
+      wrapTo = null;
+      continue;
+    }
+    if (/Page \d+ of \d+$/.test(text) || /^Your (checking|savings) account$/.test(text)) continue;
 
     const title = near(x, DATE_X) ? TITLES.find(([re]) => re.test(text)) : undefined;
     if (title) {
@@ -157,7 +164,8 @@ export function parseBoaChecking(doc: Extracted): BoaStatement {
     }
 
     if (TOTALS[current].test(text)) {
-      const amount = line.find((i) => isAmount(i, AMOUNT_RIGHT));
+      // one check to a line prints a single column, so its total is not at the right-hand edge
+      const amount = line.find((i) => isAmount(i, AMOUNT_RIGHT)) ?? (current === "checks" ? line.findLast((i) => MONEY.test(i.str.trim())) : undefined);
       if (amount) out.sectionTotals[current] = cents(amount.str);
       else unread(line);
       wrapTo = null;

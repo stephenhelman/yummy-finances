@@ -5,7 +5,7 @@ import { readStatement } from "../src/lib/statements/read";
 import { chain, tieOut } from "../src/lib/statements/tieout";
 import type { ChaseStatement } from "../src/lib/statements/types";
 import { toPdf } from "./fixtures/boa";
-import { allRows, buildChase, cardTotals, chasePages, DECEMBER, JANUARY_CARD } from "./fixtures/chase";
+import { allRows, buildChase, cardTotals, chasePages, DECEMBER, JANUARY_CARD, PERSONAL } from "./fixtures/chase";
 
 async function read(pdf: Uint8Array): Promise<ChaseStatement> {
   const s = await readStatement(pdf);
@@ -53,6 +53,18 @@ async function main() {
   assert.deepEqual(chain([jan, dec]).map((l) => l.ok), [true]);
   assert.deepEqual(chain([dec, { ...jan, openingCents: jan.openingCents + 1 }]).map((l) => l.detail), ["off by 0.01"]);
   console.log("ok  consecutive statements: new balance = next previous balance");
+
+  const personal = await read(buildChase(PERSONAL));
+  assert.deepEqual([personal.problems, failed(personal)], [[], []]);
+  assert.deepEqual(personal.rows.map((r) => r.description), ["EXAMPLE HOTEL EURO 10.00 X 1.100000000 (EXCHG RATE)", "EXAMPLE AIR 0000000000000 555-0100 TX", "EXAMPLE CAFE"]);
+  console.log("ok  an indented currency line; an airline ticket's flights are not part of the merchant");
+
+  // a replaced card: the new number carries on from the old one's balance
+  const renumbered = { ...jan, last4: "1111" };
+  assert.deepEqual(chain([renumbered, dec]).map((l) => [l.ok, l.renumbered]), [[true, true]]);
+  assert.deepEqual(chain([{ ...renumbered, openingCents: jan.openingCents + 1 }, dec]), [], "another balance is another card");
+  assert.deepEqual(chain([renumbered, dec, { ...dec, last4: "2222" }]), [], "two could be the one before: neither is guessed");
+  console.log("ok  a changed card number still chains");
 
   const off = await read(changed("120.00", "120.01"));
   assert.deepEqual(failed(off), ["rows: previous + every row = new balance", "purchases: rows = summary", "card total 1 (page 3)"]);

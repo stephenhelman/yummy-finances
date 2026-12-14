@@ -14,7 +14,7 @@ import { db } from "@/lib/db";
 export const SCOPED_MODELS: Readonly<Record<string, readonly string[]>> = {
   AuditLog: ["business"],
   BankAccount: ["business", "plaidItem", "ownerUser", "transactions", "tenantTransactions", "statementDocuments", "tenantStatementDocuments"],
-  BankTransaction: ["business", "account", "tenantAccount", "statementLine", "tenantStatementLine", "category", "rule", "settlement"],
+  BankTransaction: ["business", "account", "tenantAccount", "statementLine", "tenantStatementLine", "category", "rule", "settlement", "supersededBy", "supersedes"],
   Category: ["business", "group", "rules", "transactions"],
   CategoryGroup: ["business", "categories"],
   CloverOrder: ["business"],

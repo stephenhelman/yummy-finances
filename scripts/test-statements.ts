@@ -7,6 +7,7 @@ import Module from "node:module";
 import { PlaidApi } from "plaid";
 import { matchRows } from "../src/lib/statements/match";
 import { gaps, monthCover } from "../src/lib/statements/coverage";
+import { planImport } from "../src/lib/statements/plan";
 import { SESSION_COOKIE, createSessionToken } from "../src/lib/session";
 import type { FileStore } from "../src/lib/statements/blob";
 import { buildBoa, toPdf, FEBRUARY, JANUARY } from "./fixtures/boa";
@@ -179,8 +180,8 @@ async function main() {
     assert.deepEqual([await theirs.db.statementDocument.count(), await theirs.db.statementLine.count(), await service.listStatements(theirs)], [0, 0, []]);
     assert.equal((await theirs.db.statementDocument.updateMany({ where: { id: first.id }, data: { blobKey: null } })).count, 0);
     assert.equal((await theirs.db.statementLine.deleteMany({ where: { documentId: first.id } })).count, 0);
-    await refusedByDb(ping, client.statementLine.create({ data: { businessId: other.id, documentId: first.id, lineNo: 999, page: 1, section: "fees", date: new Date("2023-01-01"), description: "x", amountCents: 1 } }), /foreign key/i);
-    await refusedByDb(ping, client.statementDocument.create({ data: { businessId: other.id, accountId: account.id, format: "boa-checking", parserVersion: 1, last4: "2222", periodStart: new Date("2023-01-01"), periodEnd: new Date("2023-01-31"), openingCents: 0, closingCents: 0, tieOut: {}, sha256: "z", byteSize: 1, pageCount: 1 } }), /foreign key/i);
+    await refusedByDb(ping, client.statementLine.create({ data: { businessId: other.id, documentId: first.id, lineNo: 999, page: 1, section: "fees", date: new Date("2023-01-01"), description: "x", amountCents: 1 } }), /tenant differs/i);
+    await refusedByDb(ping, client.statementDocument.create({ data: { businessId: other.id, accountId: account.id, format: "boa-checking", parserVersion: 1, last4: "2222", periodStart: new Date("2023-01-01"), periodEnd: new Date("2023-01-31"), openingCents: 0, closingCents: 0, tieOut: {}, sha256: "z", byteSize: 1, pageCount: 1 } }), /tenant differs/i);
     console.log("ok  another tenant sees and changes no document or line");
 
     // ---- moving the account takes its statements along, and back
@@ -315,11 +316,24 @@ async function main() {
     assert.equal((await client.statementDocument.findUniqueOrThrow({ where: { id: two.id } })).status, "PREVIEW", "import is per account");
     const empty = await importIt(two.id);
     assert.ok(empty.ok && empty.imported === 0, "an account with no activity");
+    assert.ok(Object.is(planImport({ format: "boa-checking", last4: "1", periodStart: "2025-01-01", periodEnd: "2025-01-31", tieOutOk: true, account: { institution: "Bank of America", type: "depository", mask: "1", connected: false, lastSyncDay: null }, otherMasks: [], lines: [], plaidRows: [], lockedMonths: new Set<string>(), imported: [] }).newRows.inCents, 0), "nothing new is 0, not -0");
     await assert.rejects(upload("", both), /already been imported/);
+    // "no tenant" is no way round it: a statement is where its account is
+    await refusedByDb(ping, client.statementLine.create({ data: { documentId: one.id, lineNo: 999, page: 1, section: "fees", date: new Date("2026-01-01"), description: "x", amountCents: 1 } }), /tenant differs/i);
+    await refusedByDb(ping, client.statementDocument.update({ where: { id: two.id }, data: { businessId: null } }), /tenant differs|foreign key/i);
+    await refusedByDb(ping, client.bankTransaction.update({ where: { id: bought.id }, data: { supersededById: "no-such-row" } }), /foreign key/i);
+    // a synced row that one of the imported rows had replaced counts again when the import goes
+    const replaced = await client.bankTransaction.create({ data: { businessId: shop.id, accountId: checking.id, plaidTransactionId: "replaced", date: new Date("2026-01-02"), amountCents: 6_000, rawDescription: "X", supersededAt: new Date(), supersededById: bought.id } });
     assert.ok(files.has(two.blobKey!));
     await service.deleteOriginal(scope, { documentId: one.id, actor }, store);
     assert.ok(!files.has(one.blobKey!) && !files.has(two.blobKey!), "every copy of the file goes");
     console.log("ok  several accounts in one file: a preview and an import each, matched by number");
+
+    const manual = await client.bankTransaction.count({ where: { statementLine: { documentId: one.id }, categorySource: "MANUAL" } });
+    assert.ok((await service.deleteStatement(scope, { documentId: one.id, actor, expectManual: manual }, store)).ok);
+    const revivedRow = await client.bankTransaction.findUniqueOrThrow({ where: { id: replaced.id } });
+    assert.deepEqual([revivedRow.supersededAt, revivedRow.supersededById], [null, null]);
+    console.log("ok  deleting an import brings back the synced rows its rows had replaced");
 
     const audit = JSON.stringify(await client.auditLog.findMany());
     for (const words of ["LANDLORD", "PAYOUTCO", "1111"]) assert.ok(!audit.includes(words), `the audit log quotes a statement: ${words}`);

@@ -17,6 +17,11 @@ const DESCRIPTION_TO = 115;
 const AMOUNT_RIGHT = 486;
 const near = (value: number, column: number, slack = 4) => Math.abs(value - column) <= slack;
 const WRAP_GAP = 14; // rows are 12.9 apart
+const FOREIGN_TO = 135; // a foreign purchase's currency and rate lines are indented further than a wrapped description
+// An airline ticket's details under its purchase: the travel date, then a line per flight. Not part of the merchant's name.
+const FLIGHT_LEG = /^(\d{6} )?\d{1,2} [A-Z0-9]{1,2} [A-Z]{3} [A-Z]{3}$/;
+const FLIGHT_FROM = 80;
+const FLIGHT_GAP = 15;
 
 const AMOUNT = /^-?(\d{1,3}(,\d{3})*)?\.\d{2}$/;
 const SUMMARY_MONEY = /^[+-]?\$\d{1,3}(,\d{3})*\.\d{2}$/;
@@ -206,11 +211,22 @@ export function parseChaseCard(doc: Extracted): ChaseStatement {
       continue;
     }
 
+    if (wrapTo && !hasAmount && wrapTo.y - y <= FLIGHT_GAP && x >= FLIGHT_FROM && x <= FOREIGN_TO && FLIGHT_LEG.test(text)) {
+      wrapTo.y = y;
+      continue;
+    }
+
     // below a row, without an amount: more of its description, or a foreign purchase's "date currency" and rate lines
     const rest = date ? line.slice(1) : line;
-    const foreign = !!date && /EXCHG RATE/i.test(textOf(lines[n + 1] ?? []));
-    if (wrapTo && wrapTo.y - y <= WRAP_GAP && !hasAmount && (!date || foreign) && rest.length && rest[0].x >= DESCRIPTION_FROM && rest[0].x <= DESCRIPTION_TO) {
-      wrapTo.row.description = `${wrapTo.row.description} ${textOf(line)}`;
+    // the currency line starts with the date again, either in the date column or indented; the rate line follows it
+    const exchange = /EXCHG RATE/i.test(textOf(lines[n + 1] ?? []));
+    const foreign = !!date && exchange;
+    const indented = /EXCHG RATE/i.test(text) || (exchange && /^\d{2}\/\d{2}\b/.test(text));
+    const to = indented ? FOREIGN_TO : DESCRIPTION_TO;
+    if (wrapTo && wrapTo.y - y <= WRAP_GAP && !hasAmount && (!date || foreign) && rest.length && rest[0].x >= DESCRIPTION_FROM && rest[0].x <= to) {
+      // an indented currency line repeats the date: the row already has it
+      const more = indented ? textOf(line).replace(/^\d{2}\/\d{2} /, "") : textOf(line);
+      wrapTo.row.description = `${wrapTo.row.description} ${more}`;
       wrapTo.y = y;
     } else out.problems.push(`page ${page}, y ${Math.round(y)}: a line in the account activity was not understood`);
   }

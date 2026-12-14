@@ -79,7 +79,7 @@ export function planImport(input: PlanInput): Plan {
   const fresh = lines.filter((l) => fates.get(l.id) === "new");
   const newRows = {
     count: fresh.length,
-    inCents: -fresh.filter((l) => l.amountCents < 0).reduce((n, l) => n + l.amountCents, 0),
+    inCents: -fresh.filter((l) => l.amountCents < 0).reduce((n, l) => n + l.amountCents, 0) || 0, // never -0
     outCents: fresh.filter((l) => l.amountCents > 0).reduce((n, l) => n + l.amountCents, 0),
   };
 

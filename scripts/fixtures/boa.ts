@@ -87,7 +87,9 @@ export function boaPages(f: Fixture, perPage = 3): Page[] {
     };
     const put = (r: FixtureRow) => {
       if (onPage === perPage) {
-        page.push(ending(577, 40, "continued on the next page"));
+        // some statements print a tracking code on that line and an advertisement below it
+        page.push(at(7, 40, "ADV_SAMPLE_1"), ending(577, 40, "continued on the next page"));
+        page.push(at(183, 31, "Earn rewards on every purchase"), at(175, 23, "Terms apply, see the website for $5.00 off"));
         open(true);
       }
       row(r);
@@ -108,7 +110,18 @@ export function boaPages(f: Fixture, perPage = 3): Page[] {
   section("Deposits and other credits", f.deposits, "Total deposits and other credits", summary.deposits);
   section("Withdrawals and other debits", f.withdrawals, "Total withdrawals and other debits", summary.withdrawals, f.cards);
 
-  if (f.checks.length) {
+  // one check prints a single column, with its totals under it
+  if (f.checks.length === 1) {
+    const [c] = f.checks;
+    newPage();
+    page.push(at(36, y, "Checks"));
+    y -= 20;
+    page.push(at(36, y, "Date"), at(90, y, "Check #"), at(244.7, y, "Amount"));
+    y -= 15;
+    page.push(at(36, y, c.date), at(90, y, c.number), ending(271, y, plain(c.cents)));
+    page.push(at(36, (y -= 15), "Total checks"), ending(271, y, dollars(summary.checks)));
+    page.push(at(36, (y -= 15), "Total # of checks"), ending(271, y, "1"));
+  } else if (f.checks.length) {
     newPage();
     page.push(at(36, y, "Checks"));
     y -= 20;
